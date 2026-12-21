@@ -91,7 +91,13 @@
         </ul>
       </nav>
 
-      <a class="bz-btn bz-btn--gold bz-header__cta" :href="ctaHref" @click="closeMobile(false)">Objednať sa</a>
+      <a
+        class="bz-btn bz-btn--gold bz-header__cta"
+        :href="ctaLink"
+        :aria-current="current === 'inquiry' ? 'page' : null"
+        @click="closeMobile(false)">
+        Objednať sa
+      </a>
 
       <button
         ref="burgerRef"
@@ -178,25 +184,34 @@
           </a>
         </li>
       </ul>
-      <a class="bz-btn bz-btn--gold bz-mobile__cta" :href="ctaHref" @click="closeMobile(false)">Objednať sa</a>
+      <a
+        class="bz-btn bz-btn--gold bz-mobile__cta"
+        :href="ctaLink"
+        :aria-current="current === 'inquiry' ? 'page' : null"
+        @click="closeMobile(false)">
+        Objednať sa
+      </a>
     </nav>
   </header>
 </template>
 
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
-defineProps({
+const props = defineProps({
   // [{ id, label, items: [{ id, label, href }] }] – categories from the server catalog
   serviceMenu: { type: Array, required: true },
   navLinks: { type: Array, required: true },
   ctaHref: { type: String, required: true },
   servicesUrl: { type: String, required: true },
-  // "home" | "services" | "pricing"
+  // "home" | "services" | "pricing" | "inquiry"
   current: { type: String, default: "" },
 });
 
 const logoSrc = "/images/beautyzone/logo-feather.png";
+
+// On the order form the CTA points to the form itself instead of reloading it (and losing what was typed).
+const ctaLink = computed(() => (props.current === "inquiry" ? "#obsah" : props.ctaHref));
 
 // Hover intent: delay before the panel closes and before another category replaces the open one.
 const HOVER_CLOSE_DELAY = 250;

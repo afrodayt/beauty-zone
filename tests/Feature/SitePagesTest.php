@@ -57,7 +57,7 @@ class SitePagesTest extends TestCase
         $this->get('/sluzby/HIFU-lifting')->assertNotFound();
     }
 
-    public function test_prices_are_sent_only_to_the_price_list(): void
+    public function test_prices_are_sent_only_to_the_price_list_and_the_order_form(): void
     {
         foreach (['/', '/sluzby', '/sluzby/hifu-lifting'] as $url) {
             $this->assertArrayNotHasKey('prices', $this->pageData($this->get($url)), $url);
@@ -65,6 +65,9 @@ class SitePagesTest extends TestCase
 
         $prices = $this->pageData($this->get('/cennik'))['prices'];
         $this->assertCount(9, $prices);
+
+        // Stage 3: the order form shows the amount of the chosen item, so it gets the same public list.
+        $this->assertSame($prices, $this->pageData($this->get('/objednavka'))['prices']);
     }
 
     public function test_the_price_list_shows_no_amounts_without_a_confirmed_price_list(): void

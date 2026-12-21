@@ -16,6 +16,8 @@
 | - prices: `service_id` points to a service, `price_cents` is an integer
 |   number of euro cents. Add only amounts from the confirmed price list;
 |   while it is empty the price page shows the "no data" state.
+|   Optional `hidden` => true withdraws an item from the Cenník and the
+|   order form without deleting it; the order form then rejects it.
 |
 | Copy is a working draft and needs owner approval: no devices, medical
 | promises or client results.

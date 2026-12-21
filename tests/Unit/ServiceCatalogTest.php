@@ -43,6 +43,23 @@ class ServiceCatalogTest extends TestCase
         $this->assertSame([[], []], array_column($list, 'items'));
     }
 
+    public function test_hidden_price_items_are_left_out_of_the_public_price_list(): void
+    {
+        $config = $this->validConfig();
+        $config['prices'] = [
+            ['id' => 'a-1', 'service_id' => 'a', 'label' => 'Viditeľná', 'price_cents' => 1000],
+            ['id' => 'a-2', 'service_id' => 'a', 'label' => 'Skrytá', 'price_cents' => 2000, 'hidden' => true],
+            ['id' => 'b-1', 'service_id' => 'b', 'label' => 'Len skrytá', 'price_cents' => 3000, 'hidden' => true],
+        ];
+        $catalog = new ServiceCatalog($config);
+
+        $this->assertSame([['a-1'], []], array_map(fn (array $entry): array => array_column($entry['items'], 'id'), $catalog->priceList()));
+        $this->assertSame('a-1', $catalog->findVisiblePrice('a', 'a-1')['id']);
+        $this->assertNull($catalog->findVisiblePrice('a', 'a-2'));
+        $this->assertNull($catalog->findVisiblePrice('b', 'a-1'));
+        $this->assertNull($catalog->findVisiblePrice('b', 'b-1'));
+    }
+
     public function test_it_finds_a_service_by_slug(): void
     {
         $catalog = new ServiceCatalog($this->validConfig());
@@ -119,6 +136,21 @@ class ServiceCatalogTest extends TestCase
         yield 'duplicate price id' => [fn (array $c): array => [...$c, 'prices' => [
             ['id' => 'x', 'service_id' => 'a', 'label' => 'X', 'price_cents' => 100],
             ['id' => 'x', 'service_id' => 'b', 'label' => 'Y', 'price_cents' => 200],
+        ]]];
+        yield 'hidden explicitly null' => [fn (array $c): array => [...$c, 'prices' => [
+            ['id' => 'x', 'service_id' => 'a', 'label' => 'X', 'price_cents' => 100, 'hidden' => null],
+        ]]];
+        yield 'price id longer than the order form accepts' => [fn (array $c): array => [...$c, 'prices' => [
+            ['id' => str_repeat('x', 65), 'service_id' => 'a', 'label' => 'X', 'price_cents' => 100],
+        ]]];
+        yield 'label too long to store' => [fn (array $c): array => [...$c, 'prices' => [
+            ['id' => 'x', 'service_id' => 'a', 'label' => str_repeat('X', 256), 'price_cents' => 100],
+        ]]];
+        yield 'price above the limit' => [fn (array $c): array => [...$c, 'prices' => [
+            ['id' => 'x', 'service_id' => 'a', 'label' => 'X', 'price_cents' => 100_000_000],
+        ]]];
+        yield 'hidden not a boolean' => [fn (array $c): array => [...$c, 'prices' => [
+            ['id' => 'x', 'service_id' => 'a', 'label' => 'X', 'price_cents' => 100, 'hidden' => 'yes'],
         ]]];
     }
 

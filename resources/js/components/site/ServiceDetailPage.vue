@@ -8,7 +8,7 @@
           <p class="bz-kicker">{{ categoryNames }}</p>
           <h1 class="bz-page__title">{{ service.name }}</h1>
           <p class="bz-page__lead">{{ service.summary }}</p>
-          <a class="bz-btn bz-btn--gold bz-btn--lg" :href="ctaHref">Mám záujem</a>
+          <a class="bz-btn bz-btn--gold bz-btn--lg" :href="orderHref(service)">Mám záujem</a>
         </div>
         <div class="bz-service__media">
           <img :src="service.image" alt="" width="960" height="720" fetchpriority="high" />
@@ -38,7 +38,7 @@
 <script setup>
 import SiteBreadcrumbs from "./SiteBreadcrumbs.vue";
 import SiteLayout from "./SiteLayout.vue";
-import { ctaHref, servicesById, servicesUrl } from "./pageData.js";
+import { orderHref, servicesById, servicesUrl } from "./pageData.js";
 
 const props = defineProps({
   pageData: { type: Object, required: true },

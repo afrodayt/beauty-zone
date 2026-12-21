@@ -1280,7 +1280,7 @@ html.bz-scroll-lock {
   }
 
   td,
-  thead th:last-child {
+  thead th:not(:first-child) {
     padding-left: 16px;
     text-align: right;
     white-space: nowrap;
@@ -1327,5 +1327,256 @@ html.bz-scroll-lock {
 
   .bz-accordion__panel {
     padding-inline: 14px;
+  }
+}
+
+/* ===== BeautyZone public site (stage 3): order form /objednavka ===== */
+
+.bz-price-table__order .bz-arrow-link {
+  margin-block: -10px;
+  font-size: 0.95rem;
+}
+
+.bz-inquiry {
+  display: grid;
+  gap: 22px;
+  max-width: 640px;
+}
+
+// Locks the fields while sending; lays them out like the form itself.
+.bz-inquiry__fields {
+  display: grid;
+  gap: 22px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+
+  &:disabled .bz-input {
+    cursor: progress;
+    opacity: 0.75;
+  }
+}
+
+.bz-inquiry__confirm {
+  margin-top: 12px;
+  white-space: normal;
+}
+
+.bz-inquiry__legend,
+.bz-inquiry__note {
+  margin: 0;
+  color: var(--bz-on-dark-muted);
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+
+.bz-inquiry__alert {
+  padding: 14px 18px;
+  border-left: 3px solid #ff8a7a;
+  border-radius: 4px;
+  background: var(--bz-dark-soft);
+  color: var(--bz-on-dark);
+  line-height: 1.5;
+
+  &.is-price {
+    border-left-color: var(--bz-accent);
+  }
+
+  &:focus {
+    outline: none;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--bz-accent);
+    outline-offset: 3px;
+  }
+
+  strong {
+    color: #fff;
+  }
+}
+
+.bz-inquiry__alert-text {
+  margin: 0;
+
+  & + & {
+    margin-top: 6px;
+  }
+}
+
+.bz-inquiry__alert-list {
+  margin: 8px 0 0;
+  padding-left: 20px;
+
+  a {
+    color: #ffb4a8;
+    text-decoration: underline;
+
+    &:hover {
+      color: #fff;
+    }
+  }
+}
+
+.bz-field__label {
+  display: block;
+  margin-bottom: 8px;
+  color: #fff;
+  font-weight: 600;
+}
+
+.bz-field__req {
+  color: var(--bz-cta);
+}
+
+.bz-field__hint,
+.bz-field__error {
+  margin: 6px 0 0;
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.bz-field__hint {
+  color: var(--bz-on-dark-muted);
+}
+
+.bz-field__error {
+  color: #ffb4a8;
+  font-weight: 600;
+}
+
+.bz-input {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 1px solid rgba(245, 240, 234, 0.32);
+  border-radius: 6px;
+  background: var(--bz-dark-soft);
+  color: var(--bz-on-dark);
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1.4;
+  color-scheme: dark;
+
+  &:hover {
+    border-color: rgba(245, 240, 234, 0.5);
+  }
+
+  &:focus-visible {
+    border-color: var(--bz-accent);
+  }
+
+  &[aria-invalid="true"] {
+    border-color: #ff8a7a;
+  }
+}
+
+select.bz-input {
+  cursor: pointer;
+}
+
+.bz-input--date {
+  max-width: 260px;
+}
+
+.bz-input--area {
+  min-height: 120px;
+  resize: vertical;
+}
+
+.bz-inquiry__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+
+  .bz-btn.is-busy {
+    cursor: progress;
+    opacity: 0.75;
+  }
+}
+
+.bz-inquiry__status {
+  margin: 0;
+  color: var(--bz-on-dark-muted);
+}
+
+.bz-inquiry-done {
+  max-width: 640px;
+  padding: 24px;
+  border-left: 3px solid var(--bz-accent);
+  border-radius: 4px;
+  background: var(--bz-dark-soft);
+}
+
+.bz-inquiry-done__title {
+  margin: 0 0 12px;
+  color: #fff;
+  font-family: var(--bz-serif);
+  font-size: clamp(1.4rem, 2.4vw, 1.8rem);
+  font-weight: 600;
+  line-height: 1.2;
+
+  &:focus {
+    outline: none;
+  }
+}
+
+.bz-inquiry-done__text {
+  margin: 0 0 18px;
+  color: var(--bz-on-dark-muted);
+  line-height: 1.55;
+}
+
+.bz-inquiry-done__summary {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 24px;
+
+  dt {
+    color: var(--bz-on-dark-muted);
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+
+  dd {
+    margin: 2px 0 0;
+    color: var(--bz-on-dark);
+    overflow-wrap: anywhere;
+  }
+}
+
+.bz-inquiry-done__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+
+.bz-inquiry__secondary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--bz-cta);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+
+  @media (hover: hover) {
+    &:hover {
+      color: var(--bz-cta-hover);
+      text-decoration: underline;
+    }
+  }
+}
+
+@media (max-width: 767.98px) {
+  .bz-inquiry-done {
+    padding: 20px 16px;
   }
 }

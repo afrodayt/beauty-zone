@@ -15,13 +15,20 @@ final class ServiceCatalog
     // Service and category ids start with a letter: PHP turns numeric-string array keys into ints.
     private const ID_PATTERN = '/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/';
 
+    // Limits shared with the order form and the site_inquiries table, which stores ids and snapshots.
+    public const ID_MAX = 64;
+
+    private const TEXT_MAX = 255;
+
+    public const PRICE_CENTS_MAX = 99_999_999;
+
     /** @var array<string, array{id: string, name: string, image: string, services: list<string>}> */
     private array $categories = [];
 
     /** @var array<string, array{id: string, slug: string, name: string, summary: string}> */
     private array $services = [];
 
-    /** @var array<string, list<array{id: string, service_id: string, label: string, price_cents: int}>> */
+    /** @var array<string, list<array{id: string, service_id: string, label: string, price_cents: int, hidden: bool}>> */
     private array $pricesByService = [];
 
     /**
@@ -64,8 +71,8 @@ final class ServiceCatalog
                 'pricingUrl' => route('site.pricing', absolute: false).'#'.$service['slug'],
                 'categoryIds' => $categoryIds,
                 'image' => $this->categories[$categoryIds[0]]['image'],
-                // Only whether the Cenník has amounts for it; the amounts themselves stay on /cennik.
-                'hasPrices' => isset($this->pricesByService[$service['id']]),
+                // Only whether the Cenník has amounts for it; the amounts go only to /cennik and the order form.
+                'hasPrices' => $this->visiblePrices($service['id']) !== [],
             ];
         }
 
@@ -73,7 +80,8 @@ final class ServiceCatalog
     }
 
     /**
-     * Price list for the Cenník page only, grouped by service in catalog order.
+     * Public price list (Cenník and the order form), grouped by service in catalog order.
+     * Hidden items are left out.
      *
      * @return list<array{serviceId: string, items: list<array{id: string, label: string, priceCents: int, priceFormatted: string}>}>
      */
@@ -86,7 +94,7 @@ final class ServiceCatalog
                 'label' => $price['label'],
                 'priceCents' => $price['price_cents'],
                 'priceFormatted' => self::formatEuroCents($price['price_cents']),
-            ], $this->pricesByService[$serviceId] ?? []);
+            ], $this->visiblePrices($serviceId));
 
             $list[] = ['serviceId' => $serviceId, 'items' => $items];
         }
@@ -109,6 +117,30 @@ final class ServiceCatalog
     }
 
     /**
+     * @return array{id: string, slug: string, name: string, summary: string}|null
+     */
+    public function findService(string $id): ?array
+    {
+        return $this->services[$id] ?? null;
+    }
+
+    /**
+     * A price item that is shown in the Cenník and belongs to the given service.
+     *
+     * @return array{id: string, service_id: string, label: string, price_cents: int, hidden: bool}|null
+     */
+    public function findVisiblePrice(string $serviceId, string $priceId): ?array
+    {
+        foreach ($this->visiblePrices($serviceId) as $price) {
+            if ($price['id'] === $priceId) {
+                return $price;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Slovak EUR format: "45 €", "45,50 €", "1 234,50 €" (non-breaking spaces).
      */
     public static function formatEuroCents(int $cents): string
@@ -116,6 +148,17 @@ final class ServiceCatalog
         $decimals = $cents % 100 === 0 ? 0 : 2;
 
         return number_format($cents / 100, $decimals, ',', "\u{00A0}")."\u{00A0}€";
+    }
+
+    /**
+     * @return list<array{id: string, service_id: string, label: string, price_cents: int, hidden: bool}>
+     */
+    private function visiblePrices(string $serviceId): array
+    {
+        return array_values(array_filter(
+            $this->pricesByService[$serviceId] ?? [],
+            static fn (array $price): bool => ! $price['hidden'],
+        ));
     }
 
     /**
@@ -142,7 +185,7 @@ final class ServiceCatalog
         $slugs = [];
         foreach ($services as $index => $service) {
             $where = "services[{$index}]";
-            $id = $this->requireString($service, 'id', $where);
+            $id = $this->requireString($service, 'id', $where, self::ID_MAX);
             $slug = $this->requireString($service, 'slug', $where);
 
             if (! preg_match(self::ID_PATTERN, $id)) {
@@ -176,7 +219,7 @@ final class ServiceCatalog
 
         foreach ($categories as $index => $category) {
             $where = "categories[{$index}]";
-            $id = $this->requireString($category, 'id', $where);
+            $id = $this->requireString($category, 'id', $where, self::ID_MAX);
 
             if (isset($this->categories[$id])) {
                 throw new InvalidArgumentException("Site catalog: duplicate category id \"{$id}\".");
@@ -222,9 +265,11 @@ final class ServiceCatalog
         $ids = [];
         foreach ($prices as $index => $price) {
             $where = "prices[{$index}]";
-            $id = $this->requireString($price, 'id', $where);
+            $id = $this->requireString($price, 'id', $where, self::ID_MAX);
             $serviceId = $this->requireString($price, 'service_id', $where);
             $cents = is_array($price) ? ($price['price_cents'] ?? null) : null;
+            // A present key must hold a boolean: an explicit null does not make the item public.
+            $hidden = is_array($price) && array_key_exists('hidden', $price) ? $price['hidden'] : false;
 
             if (isset($ids[$id])) {
                 throw new InvalidArgumentException("Site catalog: duplicate price id \"{$id}\".");
@@ -234,8 +279,11 @@ final class ServiceCatalog
             if (! isset($this->services[$serviceId])) {
                 throw new InvalidArgumentException("Site catalog: {$where} refers to an unknown service.");
             }
-            if (! is_int($cents) || $cents < 0) {
-                throw new InvalidArgumentException("Site catalog: {$where}.price_cents must be a non-negative integer.");
+            if (! is_int($cents) || $cents < 0 || $cents > self::PRICE_CENTS_MAX) {
+                throw new InvalidArgumentException("Site catalog: {$where}.price_cents must be an integer from 0 to ".self::PRICE_CENTS_MAX.'.');
+            }
+            if (! is_bool($hidden)) {
+                throw new InvalidArgumentException("Site catalog: {$where}.hidden must be a boolean.");
             }
 
             $this->pricesByService[$serviceId][] = [
@@ -243,15 +291,16 @@ final class ServiceCatalog
                 'service_id' => $serviceId,
                 'label' => $this->requireString($price, 'label', $where),
                 'price_cents' => $cents,
+                'hidden' => $hidden,
             ];
         }
     }
 
-    private function requireString(mixed $row, string $key, string $where): string
+    private function requireString(mixed $row, string $key, string $where, int $max = self::TEXT_MAX): string
     {
         $value = is_array($row) ? ($row[$key] ?? null) : null;
-        if (! is_string($value) || trim($value) === '') {
-            throw new InvalidArgumentException("Site catalog: {$where}.{$key} must be a non-empty string.");
+        if (! is_string($value) || trim($value) === '' || mb_strlen($value) > $max) {
+            throw new InvalidArgumentException("Site catalog: {$where}.{$key} must be a non-empty string of at most {$max} characters.");
         }
 
         return $value;

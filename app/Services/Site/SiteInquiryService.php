@@ -1,0 +1,142 @@
+<?php
+
+namespace App\Services\Site;
+
+use App\Http\Requests\Site\SiteInquiryRequest;
+use App\Models\SiteInquiry;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Saves a contact request from the public order form.
+ *
+ * The browser sends one idempotency key per submit attempt: repeating the same attempt
+ * (double click, retry after a timeout) returns the saved request instead of a second row.
+ * Service and price are checked against the server catalog; the amount the visitor saw
+ * must match the current one, otherwise nothing is saved and the new amount is returned.
+ *
+ * Out of scope here: notifications (Telegram), admin handling, calendar and payments.
+ */
+final class SiteInquiryService
+{
+    public const SERVICE_UNAVAILABLE = 'Vybraná služba nie je dostupná. Vyberte inú službu.';
+
+    public const DATE_PAST = 'Preferovaný dátum nemôže byť v minulosti.';
+
+    public const DATE_TOO_FAR = 'Vyberte dátum najviac rok dopredu.';
+
+    public const PRICE_UNAVAILABLE = 'Vybraná položka cenníka už nie je dostupná. Vyberte inú položku alebo pokračujte bez nej.';
+
+    public function __construct(private readonly ServiceCatalog $catalog) {}
+
+    /**
+     * @param  array{idempotency_key: string, service_id: string, price_id: ?string, expected_price_cents: ?int, name: string, phone: string, preferred_date: ?string, comment: ?string}  $data
+     *
+     * @throws ValidationException when the service or price item is not available or the date is out of range
+     * @throws InquiryPriceChangedException when the amount differs from the one the visitor confirmed
+     * @throws InquiryConflictException when the key was already used for different data
+     */
+    public function submit(array $data): SiteInquiryResult
+    {
+        $hash = self::requestHash($data);
+
+        // A repeated attempt is answered from the saved row, even if the catalog or the date has changed since.
+        $existing = $this->findByKey($data['idempotency_key']);
+        if ($existing !== null) {
+            return $this->replay($existing, $hash);
+        }
+
+        $this->checkPreferredDate($data['preferred_date']);
+
+        $service = $this->catalog->findService($data['service_id']);
+        if ($service === null) {
+            throw ValidationException::withMessages(['service_id' => self::SERVICE_UNAVAILABLE]);
+        }
+
+        $price = null;
+        if ($data['price_id'] !== null) {
+            $price = $this->catalog->findVisiblePrice($service['id'], $data['price_id']);
+            if ($price === null) {
+                throw ValidationException::withMessages(['price_id' => self::PRICE_UNAVAILABLE]);
+            }
+            if ($data['expected_price_cents'] !== $price['price_cents']) {
+                throw new InquiryPriceChangedException($price);
+            }
+        }
+
+        try {
+            $inquiry = SiteInquiry::query()->create([
+                'idempotency_key' => $data['idempotency_key'],
+                'request_hash' => $hash,
+                'service_id' => $service['id'],
+                'service_name' => $service['name'],
+                'price_id' => $price['id'] ?? null,
+                'price_label' => $price['label'] ?? null,
+                'price_cents' => $price['price_cents'] ?? null,
+                'name' => $data['name'],
+                'phone' => $data['phone'],
+                'preferred_date' => $data['preferred_date'],
+                'comment' => $data['comment'],
+            ]);
+        } catch (UniqueConstraintViolationException $exception) {
+            // The same attempt arrived twice at once and the other request saved it first.
+            $existing = $this->findByKey($data['idempotency_key']);
+            if ($existing === null) {
+                throw $exception;
+            }
+
+            return $this->replay($existing, $hash);
+        }
+
+        return new SiteInquiryResult($inquiry, replayed: false);
+    }
+
+    /**
+     * Fingerprint of what the visitor asked for, including the amount they confirmed.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public static function requestHash(array $data): string
+    {
+        return hash('sha256', json_encode([
+            $data['service_id'],
+            $data['price_id'],
+            $data['expected_price_cents'],
+            $data['name'],
+            $data['phone'],
+            $data['preferred_date'],
+            $data['comment'],
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+    }
+
+    /**
+     * The preferred date is a wish within the next year, by the salon's local date.
+     */
+    private function checkPreferredDate(?string $date): void
+    {
+        if ($date === null) {
+            return;
+        }
+        $today = SiteInquiryRequest::today();
+        if ($date < $today->toDateString()) {
+            throw ValidationException::withMessages(['preferred_date' => self::DATE_PAST]);
+        }
+        if ($date > $today->addYear()->toDateString()) {
+            throw ValidationException::withMessages(['preferred_date' => self::DATE_TOO_FAR]);
+        }
+    }
+
+    private function findByKey(string $key): ?SiteInquiry
+    {
+        return SiteInquiry::query()->where('idempotency_key', $key)->first();
+    }
+
+    private function replay(SiteInquiry $inquiry, string $hash): SiteInquiryResult
+    {
+        if (! hash_equals($inquiry->request_hash, $hash)) {
+            throw new InquiryConflictException;
+        }
+
+        return new SiteInquiryResult($inquiry, replayed: true);
+    }
+}

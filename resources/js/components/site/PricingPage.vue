@@ -47,12 +47,20 @@
                 <tr>
                   <th scope="col">Položka</th>
                   <th scope="col">Cena</th>
+                  <th scope="col"><span class="visually-hidden">Objednávka</span></th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="item in entry.items" :key="item.id">
                   <th scope="row">{{ item.label }}</th>
                   <td>{{ item.priceFormatted }}</td>
+                  <td class="bz-price-table__order">
+                    <a class="bz-arrow-link" :href="orderHref(entry.service, item.id)">
+                      Objednať
+                      <span class="visually-hidden">– {{ entry.service.name }}, {{ item.label }}</span>
+                      <span aria-hidden="true">→</span>
+                    </a>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -73,7 +81,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import SiteBreadcrumbs from "./SiteBreadcrumbs.vue";
 import SiteLayout from "./SiteLayout.vue";
-import { afterPageLoad, currentHashId, prefersReducedMotion, servicesById } from "./pageData.js";
+import { afterPageLoad, currentHashId, orderHref, prefersReducedMotion, servicesById } from "./pageData.js";
 
 const props = defineProps({
   pageData: { type: Object, required: true },

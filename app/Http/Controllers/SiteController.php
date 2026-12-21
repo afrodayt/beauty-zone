@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\Site\SiteInquiryRequest;
 use App\Services\Site\ServiceCatalog;
 use Illuminate\Contracts\View\View;
+use Illuminate\Http\Request;
 
 class SiteController extends Controller
 {
@@ -43,6 +45,40 @@ class SiteController extends Controller
             'title' => 'Cenník | '.self::SITE_NAME,
             'description' => 'Cenník služieb Beauty Zone v Poprade.',
             'pageData' => [...$this->pageData('pricing'), 'prices' => $this->catalog->priceList()],
+        ]);
+    }
+
+    /**
+     * Order form. "?sluzba={slug}&polozka={price id}" preselects a service and a Cenník item;
+     * an unknown or hidden choice is ignored. Amounts are sent only for the items the form offers.
+     */
+    public function inquiry(Request $request): View
+    {
+        $slug = $request->query('sluzba');
+        $service = is_string($slug) ? $this->catalog->findServiceBySlug($slug) : null;
+
+        $priceId = $request->query('polozka');
+        $price = $service !== null && is_string($priceId)
+            ? $this->catalog->findVisiblePrice($service['id'], $priceId)
+            : null;
+
+        $today = SiteInquiryRequest::today();
+
+        return view('site', [
+            'title' => 'Objednať sa | '.self::SITE_NAME,
+            'description' => 'Nechajte nám kontakt a termín v Beauty Zone v Poprade dohodneme telefonicky.',
+            'pageData' => [
+                ...$this->pageData('inquiry'),
+                'prices' => $this->catalog->priceList(),
+                'inquiry' => [
+                    'submitUrl' => route('site.inquiry.store', absolute: false),
+                    'serviceId' => $service['id'] ?? null,
+                    'priceId' => $price['id'] ?? null,
+                    'dateMin' => $today->toDateString(),
+                    'dateMax' => $today->addYear()->toDateString(),
+                    'commentMax' => SiteInquiryRequest::COMMENT_MAX,
+                ],
+            ],
         ]);
     }
 

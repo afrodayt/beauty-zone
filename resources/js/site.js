@@ -1,6 +1,7 @@
 import "./bootstrap";
 import { createApp, h } from "vue";
 
+import InquiryPage from "./components/site/InquiryPage.vue";
 import PricingPage from "./components/site/PricingPage.vue";
 import ServiceCatalogPage from "./components/site/ServiceCatalogPage.vue";
 import ServiceDetailPage from "./components/site/ServiceDetailPage.vue";
@@ -11,6 +12,7 @@ const pages = {
   services: ServiceCatalogPage,
   service: ServiceDetailPage,
   pricing: PricingPage,
+  inquiry: InquiryPage,
 };
 
 const pageData = readPageData();

@@ -1,6 +1,6 @@
 // Page data rendered by Laravel (App\Http\Controllers\SiteController) into
 // <script type="application/json" id="bz-page-data">. The catalog comes from
-// config/site_catalog.php; prices are present only on the Cenník page.
+// config/site_catalog.php; prices are present only on the Cenník page and the order form.
 
 export function readPageData() {
   const el = document.getElementById("bz-page-data");
@@ -11,8 +11,8 @@ export function readPageData() {
   };
 }
 
-// Header stubs until the contact/booking slices.
-export const ctaHref = "/#objednat";
+// Order form ("Objednať sa"); the contact link stays a stub until the contact slice.
+export const ctaHref = "/objednavka";
 export const servicesUrl = "/sluzby";
 export const pricingUrl = "/cennik";
 
@@ -20,6 +20,15 @@ export const navLinks = [
   { id: "pricing", label: "Cenník", href: pricingUrl },
   { id: "contact", label: "Kontakt", href: "/#kontakt" },
 ];
+
+// Order form with a preselected service and, optionally, a Cenník item; the visitor can change both.
+export function orderHref(service, priceId = null) {
+  const params = new URLSearchParams({ sluzba: service.slug });
+  if (priceId) {
+    params.set("polozka", priceId);
+  }
+  return `${ctaHref}?${params}`;
+}
 
 export function servicesById(catalog) {
   return new Map(catalog.services.map((service) => [service.id, service]));
