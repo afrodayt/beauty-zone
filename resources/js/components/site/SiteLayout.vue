@@ -11,11 +11,14 @@
     <main id="obsah" class="bz-page" tabindex="-1">
       <slot />
     </main>
+
+    <SiteFooter :current="current" />
   </div>
 </template>
 
 <script setup>
 import { computed } from "vue";
+import SiteFooter from "./SiteFooter.vue";
 import SiteHeader from "./SiteHeader.vue";
 import { buildServiceMenu, ctaHref, navLinks, servicesUrl } from "./pageData.js";
 

@@ -94,6 +94,42 @@ class AdminApiTest extends TestCase
         $this->assertDatabaseCount('package_redemptions', 1);
     }
 
+    public function test_client_card_lists_a_manually_created_visit(): void
+    {
+        $client = Client::query()->create([
+            'full_name' => 'Card Client',
+            'phone' => '+100000003',
+            'status' => ClientStatus::NEW,
+        ]);
+        $service = Service::query()->create([
+            'name' => 'Laser',
+            'code' => 'laser',
+            'color' => '#0d6efd',
+            'duration_minutes' => 60,
+            'base_price' => 100,
+            'is_active' => true,
+        ]);
+
+        $this->postJson('/api/admin/visits', [
+            'client_id' => $client->id,
+            'service_id' => $service->id,
+            'zone' => 'Legs',
+            'starts_at' => now('UTC')->addDay()->toIso8601String(),
+            'price' => 11,
+            'payment_method' => PaymentMethod::CASH->value,
+            'visit_status' => VisitStatus::SCHEDULED->value,
+        ])->assertOk();
+
+        // The admin client card (ClientEditModal / ClientShow) reads these lists as plain arrays.
+        $this->getJson("/api/admin/clients/{$client->id}")
+            ->assertOk()
+            ->assertJsonPath('client.full_name', 'Card Client')
+            ->assertJsonCount(1, 'visits')
+            ->assertJsonPath('visits.0.service.name', 'Laser')
+            ->assertJsonCount(0, 'payments')
+            ->assertJsonCount(0, 'packages');
+    }
+
     public function test_it_creates_master_user_via_admin_api(): void
     {
         $response = $this->postJson('/api/admin/users', [

@@ -136,7 +136,7 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref, watch } from "vue";
+import { nextTick, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import ClientCreateModal from "../components/ClientCreateModal.vue";
 import ClientDeleteModal from "../components/ClientDeleteModal.vue";
@@ -233,17 +233,20 @@ onMounted(async () => {
   handleEditClientFromQuery(route.query.edit_client_id);
 });
 
-function handleEditClientFromQuery(queryValue) {
+async function handleEditClientFromQuery(queryValue) {
   const clientId = Number(queryValue);
 
   if (!Number.isInteger(clientId) || clientId <= 0) {
     return;
   }
 
-  openEditModal(clientId);
-
+  // Drop the query first: a route change closes open modals (useModal), and a close that lands
+  // during Bootstrap's show transition is ignored, leaving the card open and impossible to close.
   const nextQuery = { ...route.query };
   delete nextQuery.edit_client_id;
-  router.replace({ path: route.path, query: nextQuery });
+  await router.replace({ path: route.path, query: nextQuery });
+  await nextTick();
+
+  openEditModal(clientId);
 }
 </script>

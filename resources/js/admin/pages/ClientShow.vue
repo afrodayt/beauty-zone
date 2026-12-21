@@ -281,6 +281,12 @@ async function loadMeta() {
   statuses.value = response.enums?.client_statuses || statuses.value;
 }
 
+// GET /clients/{id} returns visits, payments and packages as plain arrays (resource collections
+// nested in response()->json), not wrapped in "data".
+function listOf(value) {
+  return Array.isArray(value) ? value : value?.data || [];
+}
+
 async function loadClient() {
   const id = clientId.value;
 
@@ -293,9 +299,9 @@ async function loadClient() {
   try {
     const response = await api.get(`/clients/${id}`);
     payload.client = response.client?.data || response.client || null;
-    payload.visits = response.visits?.data || [];
-    payload.payments = response.payments?.data || [];
-    payload.packages = response.packages?.data || [];
+    payload.visits = listOf(response.visits);
+    payload.payments = listOf(response.payments);
+    payload.packages = listOf(response.packages);
     mapClientToForm(payload.client);
   } finally {
     loading.value = false;

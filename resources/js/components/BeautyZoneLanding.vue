@@ -58,10 +58,13 @@
         </div>
       </section>
     </main>
+
+    <SiteFooter current="home" />
   </div>
 </template>
 
 <script setup>
+import SiteFooter from "./site/SiteFooter.vue";
 import SiteHeader from "./site/SiteHeader.vue";
 import { buildServiceMenu, ctaHref, navLinks, pricingUrl, readPageData, servicesUrl } from "./site/pageData.js";
 

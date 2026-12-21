@@ -11,14 +11,14 @@ export function readPageData() {
   };
 }
 
-// Order form ("Objednať sa"); the contact link stays a stub until the contact slice.
+// Order form ("Objednať sa"). "Kontakt" jumps to the footer (SiteFooter.vue) present on every public page.
 export const ctaHref = "/objednavka";
 export const servicesUrl = "/sluzby";
 export const pricingUrl = "/cennik";
 
 export const navLinks = [
   { id: "pricing", label: "Cenník", href: pricingUrl },
-  { id: "contact", label: "Kontakt", href: "/#kontakt" },
+  { id: "contact", label: "Kontakt", href: "#kontakt" },
 ];
 
 // Order form with a preselected service and, optionally, a Cenník item; the visitor can change both.

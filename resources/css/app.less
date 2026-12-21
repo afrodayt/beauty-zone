@@ -1733,3 +1733,77 @@ select.bz-input {
     padding: 20px 16px;
   }
 }
+
+/* --- Footer: Kontakt (shared by the homepage and SiteLayout) --- */
+
+.bz-footer {
+  border-top: 1px solid rgba(245, 240, 234, 0.14);
+  padding-block: 56px 64px;
+}
+
+.bz-footer__inner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 32px 48px;
+}
+
+.bz-footer__contact {
+  max-width: 560px;
+}
+
+.bz-footer__title {
+  margin: 0 0 12px;
+  color: #fff;
+  font-family: var(--bz-serif);
+  font-size: clamp(1.6rem, 2.6vw, 2.1rem);
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.bz-footer__place {
+  margin: 0 0 8px;
+  color: #fff;
+  font-weight: 600;
+}
+
+.bz-footer__text {
+  margin: 0 0 20px;
+  color: var(--bz-on-dark-muted);
+  line-height: 1.55;
+}
+
+.bz-footer__nav ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 28px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bz-footer__nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--bz-on-dark);
+  font-weight: 600;
+
+  @media (hover: hover) {
+    &:hover {
+      color: #fff;
+      text-decoration: underline;
+    }
+  }
+}
+
+@media (max-width: 767.98px) {
+  .bz-footer {
+    padding-block: 40px 48px;
+  }
+
+  .bz-footer__inner {
+    flex-direction: column;
+  }
+}

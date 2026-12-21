@@ -222,6 +222,7 @@ const modalRef = ref(null);
 const loading = ref(false);
 const saving = ref(false);
 const selectedClientId = ref(null);
+let pendingVisitClientId = null;
 
 const payload = reactive({
   client: null,
@@ -286,14 +287,20 @@ function formatDateTime(value) {
   return new Date(value).toLocaleString("ru-RU");
 }
 
+// GET /clients/{id} returns visits, payments and packages as plain arrays (resource collections
+// nested in response()->json), not wrapped in "data".
+function listOf(value) {
+  return Array.isArray(value) ? value : value?.data || [];
+}
+
 async function loadClient(clientId) {
   loading.value = true;
   try {
     const response = await api.get(`/clients/${clientId}`);
     payload.client = response.client?.data || response.client || null;
-    payload.visits = response.visits?.data || [];
-    payload.payments = response.payments?.data || [];
-    payload.packages = response.packages?.data || [];
+    payload.visits = listOf(response.visits);
+    payload.payments = listOf(response.payments);
+    payload.packages = listOf(response.packages);
     mapClientToForm(payload.client);
   } finally {
     loading.value = false;
@@ -344,17 +351,22 @@ function goToNewVisit() {
     return;
   }
 
+  // Leave only after Bootstrap has hidden the modal (handleModalClosed): navigating away during the hide
+  // transition unmounts the page mid-animation and leaves <body> scroll-locked ("modal-open").
+  pendingVisitClientId = selectedClientId.value;
   close();
-  router.push({
-    path: "/visits/new",
-    query: { client_id: String(selectedClientId.value) },
-  });
 }
 
 function handleModalClosed() {
   selectedClientId.value = null;
   resetForm();
   resetPayload();
+
+  if (pendingVisitClientId !== null) {
+    const clientId = pendingVisitClientId;
+    pendingVisitClientId = null;
+    router.push({ path: "/visits/new", query: { client_id: String(clientId) } });
+  }
 }
 
 onMounted(() => {
