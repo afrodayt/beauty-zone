@@ -16,6 +16,19 @@ export const ctaHref = "/objednavka";
 export const servicesUrl = "/sluzby";
 export const pricingUrl = "/cennik";
 
+// Public contact details shown in the footer, confirmed by the client on 2026-12-21.
+// Floor, opening hours, messengers, social networks and e-mail are not confirmed: do not add them.
+export const contact = {
+  name: "Beauty Zone",
+  street: "Námestie svätého Egídia 18/41",
+  city: "058 01 Poprad",
+  phone: "+421 949 491 147",
+  phoneHref: "tel:+421949491147",
+  note: "Len na objednávku",
+  mapsHref:
+    "https://www.google.com/maps/dir/?api=1&destination=N%C3%A1mestie%20sv%C3%A4t%C3%A9ho%20Eg%C3%ADdia%2018%2F41%2C%20058%2001%20Poprad&destination_place_id=ChIJjRWiEQA7PkcRstwIFXfx4dg",
+};
+
 export const navLinks = [
   { id: "pricing", label: "Cenník", href: pricingUrl },
   { id: "contact", label: "Kontakt", href: "#kontakt" },

@@ -1768,10 +1768,57 @@ select.bz-input {
   font-weight: 600;
 }
 
+.bz-footer__address {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 12px;
+  color: var(--bz-on-dark);
+  font-style: normal;
+  line-height: 1.55;
+}
+
+.bz-footer__phone {
+  align-self: flex-start;
+  color: #fff;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.bz-footer__note {
+  margin: 0 0 8px;
+  color: #fff;
+  font-weight: 600;
+}
+
 .bz-footer__text {
   margin: 0 0 20px;
   color: var(--bz-on-dark-muted);
   line-height: 1.55;
+}
+
+.bz-footer__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.bz-btn--line {
+  border: 1px solid rgba(245, 240, 234, 0.5);
+  background: transparent;
+  color: var(--bz-on-dark);
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease;
+
+  @media (hover: hover) {
+    &:hover {
+      border-color: #fff;
+      color: #fff;
+    }
+  }
 }
 
 .bz-footer__nav ul {
