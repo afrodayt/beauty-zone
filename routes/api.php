@@ -11,9 +11,11 @@ use App\Http\Controllers\Api\Admin\PackageTemplateController;
 use App\Http\Controllers\Api\Admin\PaymentController;
 use App\Http\Controllers\Api\Admin\ServiceController;
 use App\Http\Controllers\Api\Admin\SiteInquiryController;
+use App\Http\Controllers\Api\Admin\SitePriceController;
 use App\Http\Controllers\Api\Admin\StatsController;
 use App\Http\Controllers\Api\Admin\UserController;
 use App\Http\Controllers\Api\Admin\VisitController;
+use App\Http\Middleware\EnsureSitePricesTable;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('admin')->middleware(['web', 'auth'])->name('admin.')->group(function (): void {
@@ -41,4 +43,11 @@ Route::prefix('admin')->middleware(['web', 'auth'])->name('admin.')->group(funct
     Route::get('site-inquiries', [SiteInquiryController::class, 'index'])
         ->middleware('can:view-site-inquiries')
         ->name('site-inquiries.index');
+
+    // Public price list (Cenník and the order form); admins only. Items are hidden, never deleted.
+    // Without the site_prices table (migration not run yet) the editor answers 503 and saves nothing.
+    Route::apiResource('site-prices', SitePriceController::class)
+        ->only(['index', 'store', 'update'])
+        ->parameters(['site-prices' => 'sitePrice'])
+        ->middleware(['can:manage-site-prices', EnsureSitePricesTable::class]);
 });

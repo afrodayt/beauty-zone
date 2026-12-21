@@ -2,22 +2,25 @@
 
 /*
 |--------------------------------------------------------------------------
-| Public service catalog and price list (BeautyZone, stage 2)
+| Public service catalog (BeautyZone)
 |--------------------------------------------------------------------------
 |
-| The single source of public catalog data for this stage: no migrations
-| yet. Later it can be replaced by a database table edited from the admin.
-| Read it only through App\Services\Site\ServiceCatalog, which validates it.
+| Services and categories of the public site. The price list lives in the
+| site_prices table and is edited in the admin ("Услуги и цены").
+| Read both only through App\Services\Site\ServiceCatalog, which validates them.
 |
 | - services: stable `id` (never shown, never changes), URL `slug`, Slovak copy.
 | - categories: group services only; they have no pages of their own.
 |   One service may sit in several categories, but it stays one record
 |   with one URL.
-| - prices: `service_id` points to a service, `price_cents` is an integer
-|   number of euro cents. Add only amounts from the confirmed price list;
-|   while it is empty the price page shows the "no data" state.
-|   Optional `hidden` => true withdraws an item from the Cenník and the
-|   order form without deleting it; the order form then rejects it.
+| - default_prices: the starting price list, copied once into site_prices by
+|   its migration (ids kept). Until that migration has run, the site shows
+|   this list as before. After it, changing the list does not change the site:
+|   edit prices in the admin. Item shape as below; `price_cents` is an integer
+|   number of euro cents, optional `hidden` => true keeps an item off the
+|   Cenník and the order form. Add only amounts from the confirmed price list.
+|   Removing a service here also takes its price items off the site (the rows
+|   stay in site_prices and come back if the service returns).
 |
 | Copy is a working draft and needs owner approval: no devices, medical
 | promises or client results.
@@ -112,6 +115,6 @@ return [
 
     // Confirmed price list only. Item shape:
     // ['id' => 'laser-upper-lip', 'service_id' => 'laser-epilation', 'label' => 'Horná pera', 'price_cents' => 2500]
-    'prices' => [],
+    'default_prices' => [],
 
 ];

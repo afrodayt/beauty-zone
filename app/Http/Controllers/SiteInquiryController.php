@@ -25,7 +25,10 @@ class SiteInquiryController extends Controller
 
             return response()->json([
                 'code' => 'price_changed',
-                'message' => 'Cena vybranej položky sa medzičasom zmenila. Skontrolujte novú sumu a potvrďte odoslanie.',
+                'message' => $exception->labelChanged
+                    ? 'Vybraná položka cenníka sa medzičasom zmenila. Skontrolujte ju a potvrďte odoslanie.'
+                    : 'Cena vybranej položky sa medzičasom zmenila. Skontrolujte novú sumu a potvrďte odoslanie.',
+                'labelChanged' => $exception->labelChanged,
                 'price' => [
                     'id' => $price['id'],
                     'label' => $price['label'],

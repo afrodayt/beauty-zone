@@ -5,8 +5,11 @@ namespace App\Services\Site;
 use InvalidArgumentException;
 
 /**
- * Read-only access to the public service catalog and price list
- * (config/site_catalog.php). Validates the config once, on construction.
+ * Read-only access to the public service catalog and price list: the single source for
+ * every public page and the order form.
+ *
+ * Services and categories come from config/site_catalog.php; price items come from the
+ * site_prices table, edited in the admin (see AppServiceProvider). Both are validated on construction.
  */
 final class ServiceCatalog
 {
@@ -18,7 +21,7 @@ final class ServiceCatalog
     // Limits shared with the order form and the site_inquiries table, which stores ids and snapshots.
     public const ID_MAX = 64;
 
-    private const TEXT_MAX = 255;
+    public const TEXT_MAX = 255;
 
     public const PRICE_CENTS_MAX = 99_999_999;
 
@@ -32,13 +35,15 @@ final class ServiceCatalog
     private array $pricesByService = [];
 
     /**
-     * @param  array<string, mixed>  $config
+     * @param  array<string, mixed>  $config  services and categories (config/site_catalog.php)
+     * @param  list<array<string, mixed>>  $prices  price items in display order:
+     *                                              id, service_id, label, price_cents and optional hidden
      */
-    public function __construct(array $config)
+    public function __construct(array $config, array $prices = [])
     {
         $this->loadServices($config['services'] ?? null);
         $this->loadCategories($config['categories'] ?? null);
-        $this->loadPrices($config['prices'] ?? null);
+        $this->loadPrices($prices);
     }
 
     /**

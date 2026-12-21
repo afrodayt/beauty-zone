@@ -12,8 +12,8 @@ use Illuminate\Validation\ValidationException;
  *
  * The browser sends one idempotency key per submit attempt: repeating the same attempt
  * (double click, retry after a timeout) returns the saved request instead of a second row.
- * Service and price are checked against the server catalog; the amount the visitor saw
- * must match the current one, otherwise nothing is saved and the new amount is returned.
+ * Service and price are checked against the server catalog; the amount and the item label the
+ * visitor saw must match the current ones, otherwise nothing is saved and the current item is returned.
  *
  * Out of scope here: notifications (Telegram), admin handling, calendar and payments.
  */
@@ -30,10 +30,10 @@ final class SiteInquiryService
     public function __construct(private readonly ServiceCatalog $catalog) {}
 
     /**
-     * @param  array{idempotency_key: string, service_id: string, price_id: ?string, expected_price_cents: ?int, name: string, phone: string, preferred_date: ?string, comment: ?string}  $data
+     * @param  array{idempotency_key: string, service_id: string, price_id: ?string, expected_price_cents: ?int, expected_price_label?: ?string, name: string, phone: string, preferred_date: ?string, comment: ?string}  $data
      *
      * @throws ValidationException when the service or price item is not available or the date is out of range
-     * @throws InquiryPriceChangedException when the amount differs from the one the visitor confirmed
+     * @throws InquiryPriceChangedException when the amount or the item label differs from what the visitor confirmed
      * @throws InquiryConflictException when the key was already used for different data
      */
     public function submit(array $data): SiteInquiryResult
@@ -59,8 +59,12 @@ final class SiteInquiryService
             if ($price === null) {
                 throw ValidationException::withMessages(['price_id' => self::PRICE_UNAVAILABLE]);
             }
-            if ($data['expected_price_cents'] !== $price['price_cents']) {
-                throw new InquiryPriceChangedException($price);
+            // The admin can rename an item: the visitor must not get another procedure than the one they chose.
+            // Compared after trimming, like Laravel trims the request (TrimStrings).
+            $label = $data['expected_price_label'] ?? null;
+            $labelChanged = $label !== null && trim($label) !== trim($price['label']);
+            if ($labelChanged || $data['expected_price_cents'] !== $price['price_cents']) {
+                throw new InquiryPriceChangedException($price, $labelChanged);
             }
         }
 
@@ -92,13 +96,15 @@ final class SiteInquiryService
     }
 
     /**
-     * Fingerprint of what the visitor asked for, including the amount they confirmed.
+     * Fingerprint of what the visitor asked for, including the amount and label they confirmed.
+     * Without a label the fingerprint is the same as before the label existed, so an attempt
+     * saved earlier and repeated by a page opened before that is still recognised.
      *
      * @param  array<string, mixed>  $data
      */
     public static function requestHash(array $data): string
     {
-        return hash('sha256', json_encode([
+        $fields = [
             $data['service_id'],
             $data['price_id'],
             $data['expected_price_cents'],
@@ -106,7 +112,12 @@ final class SiteInquiryService
             $data['phone'],
             $data['preferred_date'],
             $data['comment'],
-        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+        ];
+        if (($data['expected_price_label'] ?? null) !== null) {
+            $fields[] = $data['expected_price_label'];
+        }
+
+        return hash('sha256', json_encode($fields, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
     }
 
     /**

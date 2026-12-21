@@ -11,40 +11,41 @@ class SiteController extends Controller
 {
     private const SITE_NAME = 'Beauty Zone Poprad';
 
-    public function __construct(private readonly ServiceCatalog $catalog) {}
+    // The catalog is injected per action, not in the constructor: Laravel keeps a controller instance
+    // on its route, and the price list must be read fresh for every request.
 
-    public function home(): View
+    public function home(ServiceCatalog $catalog): View
     {
-        return view('welcome', ['pageData' => $this->pageData('home')]);
+        return view('welcome', ['pageData' => $this->pageData($catalog, 'home')]);
     }
 
-    public function services(): View
+    public function services(ServiceCatalog $catalog): View
     {
         return view('site', [
             'title' => 'Služby | '.self::SITE_NAME,
             'description' => 'Služby Beauty Zone v Poprade: epilácia, ošetrenia tváre a tela, obočie a permanentný make-up.',
-            'pageData' => $this->pageData('services'),
+            'pageData' => $this->pageData($catalog, 'services'),
         ]);
     }
 
-    public function service(string $slug): View
+    public function service(ServiceCatalog $catalog, string $slug): View
     {
-        $service = $this->catalog->findServiceBySlug($slug);
+        $service = $catalog->findServiceBySlug($slug);
         abort_if($service === null, 404);
 
         return view('site', [
             'title' => $service['name'].' | '.self::SITE_NAME,
             'description' => $service['summary'],
-            'pageData' => [...$this->pageData('service'), 'serviceId' => $service['id']],
+            'pageData' => [...$this->pageData($catalog, 'service'), 'serviceId' => $service['id']],
         ]);
     }
 
-    public function pricing(): View
+    public function pricing(ServiceCatalog $catalog): View
     {
         return view('site', [
             'title' => 'Cenník | '.self::SITE_NAME,
             'description' => 'Cenník služieb Beauty Zone v Poprade.',
-            'pageData' => [...$this->pageData('pricing'), 'prices' => $this->catalog->priceList()],
+            'pageData' => [...$this->pageData($catalog, 'pricing'), 'prices' => $catalog->priceList()],
         ]);
     }
 
@@ -52,14 +53,14 @@ class SiteController extends Controller
      * Order form. "?sluzba={slug}&polozka={price id}" preselects a service and a Cenník item;
      * an unknown or hidden choice is ignored. Amounts are sent only for the items the form offers.
      */
-    public function inquiry(Request $request): View
+    public function inquiry(Request $request, ServiceCatalog $catalog): View
     {
         $slug = $request->query('sluzba');
-        $service = is_string($slug) ? $this->catalog->findServiceBySlug($slug) : null;
+        $service = is_string($slug) ? $catalog->findServiceBySlug($slug) : null;
 
         $priceId = $request->query('polozka');
         $price = $service !== null && is_string($priceId)
-            ? $this->catalog->findVisiblePrice($service['id'], $priceId)
+            ? $catalog->findVisiblePrice($service['id'], $priceId)
             : null;
 
         $today = SiteInquiryRequest::today();
@@ -68,8 +69,8 @@ class SiteController extends Controller
             'title' => 'Objednať sa | '.self::SITE_NAME,
             'description' => 'Nechajte nám kontakt a termín v Beauty Zone v Poprade dohodneme telefonicky.',
             'pageData' => [
-                ...$this->pageData('inquiry'),
-                'prices' => $this->catalog->priceList(),
+                ...$this->pageData($catalog, 'inquiry'),
+                'prices' => $catalog->priceList(),
                 'inquiry' => [
                     'submitUrl' => route('site.inquiry.store', absolute: false),
                     'serviceId' => $service['id'] ?? null,
@@ -85,8 +86,8 @@ class SiteController extends Controller
     /**
      * @return array{page: string, catalog: array<string, mixed>}
      */
-    private function pageData(string $page): array
+    private function pageData(ServiceCatalog $catalog, string $page): array
     {
-        return ['page' => $page, 'catalog' => $this->catalog->publicCatalog()];
+        return ['page' => $page, 'catalog' => $catalog->publicCatalog()];
     }
 }

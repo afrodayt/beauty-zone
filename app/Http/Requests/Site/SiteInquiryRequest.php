@@ -45,6 +45,8 @@ class SiteInquiryRequest extends FormRequest
             'service_id' => ['bail', 'required', 'string', 'max:'.ServiceCatalog::ID_MAX],
             'price_id' => ['bail', 'nullable', 'string', 'max:'.ServiceCatalog::ID_MAX],
             'expected_price_cents' => ['bail', 'nullable', 'integer', 'min:0'],
+            // The label the visitor saw. Optional only for pages opened before this field existed.
+            'expected_price_label' => ['bail', 'nullable', 'string', 'max:'.ServiceCatalog::TEXT_MAX],
             'name' => ['bail', 'required', 'string', 'min:2', 'max:100'],
             'phone' => ['bail', 'required', 'string', 'regex:'.self::PHONE_PATTERN],
             'preferred_date' => ['bail', 'nullable', 'string', 'date_format:Y-m-d'],
@@ -60,6 +62,7 @@ class SiteInquiryRequest extends FormRequest
         return [
             'idempotency_key.*' => self::FORM_MESSAGE,
             'expected_price_cents.*' => self::FORM_MESSAGE,
+            'expected_price_label.*' => self::FORM_MESSAGE,
             'service_id.required' => 'Vyberte službu.',
             'service_id.*' => 'Vybraná služba nie je dostupná. Vyberte inú službu.',
             'price_id.*' => 'Vybraná položka cenníka už nie je dostupná. Vyberte inú položku alebo pokračujte bez nej.',
@@ -78,7 +81,7 @@ class SiteInquiryRequest extends FormRequest
     /**
      * Validated data in the shape SiteInquiryService expects.
      *
-     * @return array{idempotency_key: string, service_id: string, price_id: ?string, expected_price_cents: ?int, name: string, phone: string, preferred_date: ?string, comment: ?string}
+     * @return array{idempotency_key: string, service_id: string, price_id: ?string, expected_price_cents: ?int, expected_price_label: ?string, name: string, phone: string, preferred_date: ?string, comment: ?string}
      */
     public function payload(): array
     {
@@ -91,6 +94,7 @@ class SiteInquiryRequest extends FormRequest
             'service_id' => $data['service_id'],
             'price_id' => $priceId,
             'expected_price_cents' => $priceId !== null && $expected !== null ? (int) $expected : null,
+            'expected_price_label' => $priceId !== null ? ($data['expected_price_label'] ?? null) : null,
             'name' => $data['name'],
             'phone' => $data['phone'],
             'preferred_date' => $data['preferred_date'] ?? null,
@@ -103,6 +107,7 @@ class SiteInquiryRequest extends FormRequest
         $this->merge([
             'price_id' => $this->blankToNull($this->input('price_id')),
             'expected_price_cents' => $this->blankToNull($this->input('expected_price_cents')),
+            'expected_price_label' => $this->blankToNull($this->input('expected_price_label')),
             'name' => $this->cleanLine($this->input('name')),
             'phone' => $this->normalizePhone($this->input('phone')),
             'preferred_date' => $this->blankToNull($this->input('preferred_date')),

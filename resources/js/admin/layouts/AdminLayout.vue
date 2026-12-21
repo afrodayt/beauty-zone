@@ -18,7 +18,7 @@
             <span class="navbar-toggler-icon" />
           </button>
           <div id="adminNavbar" class="collapse navbar-collapse">
-            <div class="navbar-nav me-auto">
+            <div class="navbar-nav flex-wrap me-auto">
               <RouterLink
                 v-for="item in navItems"
                 :key="item.to"
@@ -60,9 +60,14 @@ const logoSrc = "/assets/img/logo.png";
 
 const isAdmin = (window.__ADMIN_USER__ || {}).role === "ADMIN";
 
-// Convenience only: access to inquiries is enforced by the server.
+// Convenience only: access to inquiries and site prices is enforced by the server.
 const navItems = [
-  ...(isAdmin ? [{ to: "/inquiries", label: "Заявки", icon: "bi-inbox" }] : []),
+  ...(isAdmin
+    ? [
+        { to: "/inquiries", label: "Заявки", icon: "bi-inbox" },
+        { to: "/prices", label: "Услуги и цены", icon: "bi-tags" },
+      ]
+    : []),
   { to: "/clients", label: "Клиенты", icon: "bi-people" },
   { to: "/calendar", label: "Календарь", icon: "bi-calendar3" },
   { to: "/visits/new", label: "Визит", icon: "bi-journal-plus" },
@@ -109,6 +114,7 @@ async function logout() {
   padding: 4px 14px !important;
   border-radius: 20px;
   color: rgba(255, 255, 255, 0.75);
+  white-space: nowrap;
 }
 
 .admin-nav-link:hover {

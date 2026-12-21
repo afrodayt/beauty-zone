@@ -52,12 +52,16 @@
           tabindex="-1">
           <p class="bz-inquiry__alert-text">{{ shownAlert.text }}</p>
           <template v-if="shownAlert.kind === 'price' && priceChange">
-            <p class="bz-inquiry__alert-text">
+            <p v-if="priceChange.labelChanged" class="bz-inquiry__alert-text">
+              Pôvodne {{ priceChange.fromLabel }} – {{ priceChange.from }}, teraz
+              <strong>{{ `${priceChange.label} – ${priceChange.to}.` }}</strong>
+            </p>
+            <p v-else class="bz-inquiry__alert-text">
               {{ priceChange.label }}: pôvodne {{ priceChange.from }}, teraz
               <strong>{{ `${priceChange.to}.` }}</strong>
             </p>
             <button type="button" class="bz-btn bz-btn--gold bz-inquiry__confirm" @click="confirmPrice">
-              Potvrdiť novú sumu a odoslať
+              {{ priceChange.labelChanged ? "Potvrdiť zmenu a odoslať" : "Potvrdiť novú sumu a odoslať" }}
             </button>
           </template>
           <ul v-if="shownAlert.links.length" class="bz-inquiry__alert-list">
@@ -416,8 +420,9 @@ function requestBody() {
   return {
     service_id: form.serviceId,
     price_id: selectedPrice.value?.id ?? null,
-    // The amount the visitor sees; the server compares it with the current price.
+    // The amount and label the visitor sees; the server compares them with the current item.
     expected_price_cents: selectedPrice.value?.priceCents ?? null,
+    expected_price_label: selectedPrice.value?.label ?? null,
     name: form.name,
     phone: form.phone,
     preferred_date: form.date || null,
@@ -598,7 +603,13 @@ function applyNewPrice(price, message, body) {
     alert.value = { kind: "error", text: message };
     return;
   }
-  priceChange.value = { label: price.label, from: item.priceFormatted, to: price.priceFormatted };
+  priceChange.value = {
+    fromLabel: item.label,
+    label: price.label,
+    from: item.priceFormatted,
+    to: price.priceFormatted,
+    labelChanged: item.label !== price.label,
+  };
   Object.assign(item, { label: price.label, priceCents: price.priceCents, priceFormatted: price.priceFormatted });
   alert.value = { kind: "price", text: message };
 }

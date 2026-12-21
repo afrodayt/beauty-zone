@@ -41,14 +41,14 @@ export const api = {
   get(url, params = {}, config = {}) {
     return client.get(url, { ...config, params: sanitizeParams(params) }).then((response) => response.data);
   },
-  post(url, payload = {}) {
-    return client.post(url, payload).then((response) => response.data);
+  post(url, payload = {}, config = {}) {
+    return client.post(url, payload, config).then((response) => response.data);
   },
   put(url, payload = {}) {
     return client.put(url, payload).then((response) => response.data);
   },
-  patch(url, payload = {}) {
-    return client.patch(url, payload).then((response) => response.data);
+  patch(url, payload = {}, config = {}) {
+    return client.patch(url, payload, config).then((response) => response.data);
   },
   delete(url) {
     return client.delete(url).then((response) => response.data);

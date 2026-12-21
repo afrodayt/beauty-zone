@@ -3,13 +3,13 @@
 namespace Tests\Feature;
 
 use App\Models\SiteInquiry;
-use App\Services\Site\ServiceCatalog;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Concerns\UsesSitePrices;
 use Tests\TestCase;
 
 /**
@@ -18,6 +18,7 @@ use Tests\TestCase;
 class SiteInquiryTest extends TestCase
 {
     use RefreshDatabase;
+    use UsesSitePrices;
 
     protected function setUp(): void
     {
@@ -386,15 +387,6 @@ class SiteInquiryTest extends TestCase
             'comment' => null,
             ...$overrides,
         ];
-    }
-
-    /**
-     * @param  list<array<string, mixed>>  $prices
-     */
-    private function usePrices(array $prices): void
-    {
-        config(['site_catalog.prices' => $prices]);
-        $this->app->forgetInstance(ServiceCatalog::class);
     }
 
     /**

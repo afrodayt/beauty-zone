@@ -5,10 +5,10 @@ namespace Tests\Feature;
 use App\Enums\UserRole;
 use App\Models\SiteInquiry;
 use App\Models\User;
-use App\Services\Site\ServiceCatalog;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
+use Tests\Concerns\UsesSitePrices;
 use Tests\TestCase;
 
 /**
@@ -17,6 +17,7 @@ use Tests\TestCase;
 class AdminSiteInquiryTest extends TestCase
 {
     use RefreshDatabase;
+    use UsesSitePrices;
 
     private const URL = '/api/admin/site-inquiries';
 
@@ -25,10 +26,9 @@ class AdminSiteInquiryTest extends TestCase
         parent::setUp();
 
         $this->withoutVite();
-        config(['site_catalog.prices' => [
+        $this->usePrices([
             ['id' => 'test-hifu-face', 'service_id' => 'hifu', 'label' => 'Testovacia položka', 'price_cents' => 12050],
-        ]]);
-        $this->app->forgetInstance(ServiceCatalog::class);
+        ]);
     }
 
     public function test_a_submitted_inquiry_appears_once_in_the_admin_list(): void

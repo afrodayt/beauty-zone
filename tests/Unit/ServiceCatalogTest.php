@@ -28,7 +28,7 @@ class ServiceCatalogTest extends TestCase
             ['id' => 'a-1', 'service_id' => 'a', 'label' => 'Prvá', 'price_cents' => 1550],
         ];
 
-        $list = (new ServiceCatalog($config))->priceList();
+        $list = $this->catalog($config)->priceList();
 
         $this->assertSame(['a', 'b'], array_column($list, 'serviceId'));
         $this->assertSame([
@@ -38,7 +38,7 @@ class ServiceCatalogTest extends TestCase
 
     public function test_it_returns_empty_items_without_confirmed_prices(): void
     {
-        $list = (new ServiceCatalog($this->validConfig()))->priceList();
+        $list = $this->catalog($this->validConfig())->priceList();
 
         $this->assertSame([[], []], array_column($list, 'items'));
     }
@@ -51,7 +51,7 @@ class ServiceCatalogTest extends TestCase
             ['id' => 'a-2', 'service_id' => 'a', 'label' => 'Skrytá', 'price_cents' => 2000, 'hidden' => true],
             ['id' => 'b-1', 'service_id' => 'b', 'label' => 'Len skrytá', 'price_cents' => 3000, 'hidden' => true],
         ];
-        $catalog = new ServiceCatalog($config);
+        $catalog = $this->catalog($config);
 
         $this->assertSame([['a-1'], []], array_map(fn (array $entry): array => array_column($entry['items'], 'id'), $catalog->priceList()));
         $this->assertSame('a-1', $catalog->findVisiblePrice('a', 'a-1')['id']);
@@ -62,7 +62,7 @@ class ServiceCatalogTest extends TestCase
 
     public function test_it_finds_a_service_by_slug(): void
     {
-        $catalog = new ServiceCatalog($this->validConfig());
+        $catalog = $this->catalog($this->validConfig());
 
         $this->assertSame('b', $catalog->findServiceBySlug('sluzba-b')['id']);
         $this->assertNull($catalog->findServiceBySlug('neexistuje'));
@@ -162,7 +162,17 @@ class ServiceCatalogTest extends TestCase
     {
         $this->expectException(InvalidArgumentException::class);
 
-        new ServiceCatalog($mutate($this->validConfig()));
+        $this->catalog($mutate($this->validConfig()));
+    }
+
+    /**
+     * Price items are passed apart from the config (they come from site_prices); tests keep them under 'prices'.
+     *
+     * @param  array<string, mixed>  $config
+     */
+    private function catalog(array $config): ServiceCatalog
+    {
+        return new ServiceCatalog($config, $config['prices'] ?? []);
     }
 
     /**

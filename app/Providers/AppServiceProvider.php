@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Enums\UserRole;
+use App\Models\SitePrice;
 use App\Models\User;
 use App\Services\Site\ServiceCatalog;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -18,9 +19,21 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        $this->app->singleton(ServiceCatalog::class, static fn (): ServiceCatalog => new ServiceCatalog(
-            config('site_catalog', [])
-        ));
+        // Not a singleton: every resolve reads the current price list, so an admin edit shows up
+        // on the next page view and is checked by the next order form submit.
+        $this->app->bind(ServiceCatalog::class, static function (): ServiceCatalog {
+            $config = config('site_catalog', []);
+
+            // Before the site_prices migration (old schema) the whole price list comes from the config,
+            // as before this table existed. Once the table exists it is the only source, even when empty.
+            if (! SitePrice::tableExists()) {
+                return new ServiceCatalog($config, $config['default_prices'] ?? []);
+            }
+
+            $serviceIds = array_values(array_filter(array_column($config['services'] ?? [], 'id'), 'is_string'));
+
+            return new ServiceCatalog($config, SitePrice::catalogRows($serviceIds));
+        });
     }
 
     /**
@@ -33,5 +46,8 @@ class AppServiceProvider extends ServiceProvider
 
         // Site inquiries hold client personal data: admins only, checked on the server.
         Gate::define('view-site-inquiries', static fn (User $user): bool => $user->role === UserRole::ADMIN);
+
+        // Public prices are what clients see and confirm in the order form: admins only.
+        Gate::define('manage-site-prices', static fn (User $user): bool => $user->role === UserRole::ADMIN);
     }
 }

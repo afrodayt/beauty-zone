@@ -2,11 +2,16 @@
 
 namespace Tests\Feature;
 
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
+use Tests\Concerns\UsesSitePrices;
 use Tests\TestCase;
 
 class SitePagesTest extends TestCase
 {
+    use RefreshDatabase;
+    use UsesSitePrices;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -77,12 +82,11 @@ class SitePagesTest extends TestCase
         $this->assertSame([], array_merge(...array_column($prices, 'items')));
     }
 
-    public function test_the_price_list_uses_amounts_from_the_server_config(): void
+    public function test_the_price_list_uses_amounts_from_the_server_price_table(): void
     {
-        config(['site_catalog.prices' => [
+        $this->usePrices([
             ['id' => 'hifu-face', 'service_id' => 'hifu', 'label' => 'Tvár', 'price_cents' => 12050],
-        ]]);
-        $this->app->forgetInstance(\App\Services\Site\ServiceCatalog::class);
+        ]);
 
         $prices = array_column($this->pageData($this->get('/cennik'))['prices'], 'items', 'serviceId');
 
@@ -93,10 +97,9 @@ class SitePagesTest extends TestCase
 
     public function test_amounts_do_not_leak_outside_the_price_list(): void
     {
-        config(['site_catalog.prices' => [
+        $this->usePrices([
             ['id' => 'leak-check-item', 'service_id' => 'hifu', 'label' => 'Kontrolná položka', 'price_cents' => 98765],
-        ]]);
-        $this->app->forgetInstance(\App\Services\Site\ServiceCatalog::class);
+        ]);
 
         foreach (['/', '/sluzby', '/sluzby/hifu-lifting', '/sluzby/peelingy'] as $url) {
             $response = $this->get($url);
