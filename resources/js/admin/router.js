@@ -9,6 +9,7 @@ import Devices from "./pages/Devices.vue";
 import Stats from "./pages/Stats.vue";
 import Finance from "./pages/Finance.vue";
 import Users from "./pages/Users.vue";
+import SiteInquiries from "./pages/SiteInquiries.vue";
 
 export function createRouter() {
   return createVueRouter({
@@ -32,6 +33,7 @@ export function createRouter() {
           { path: "/packages", name: "packages", component: Packages, meta: { breadcrumb: "Пакеты" } },
           { path: "/devices", name: "devices", component: Devices, meta: { breadcrumb: "Оборудование" } },
           { path: "/users", name: "users", component: Users, meta: { breadcrumb: "Пользователи" } },
+          { path: "/inquiries", name: "inquiries", component: SiteInquiries, meta: { breadcrumb: "Заявки" } },
           { path: "/stats", name: "stats", component: Stats, meta: { breadcrumb: "Отчеты" } },
           { path: "/finance", name: "finance", component: Finance, meta: { breadcrumb: "Финансы" } },
         ],

@@ -58,7 +58,11 @@ import FlashNotifications from "../components/FlashNotifications.vue";
 
 const logoSrc = "/assets/img/logo.png";
 
+const isAdmin = (window.__ADMIN_USER__ || {}).role === "ADMIN";
+
+// Convenience only: access to inquiries is enforced by the server.
 const navItems = [
+  ...(isAdmin ? [{ to: "/inquiries", label: "Заявки", icon: "bi-inbox" }] : []),
   { to: "/clients", label: "Клиенты", icon: "bi-people" },
   { to: "/calendar", label: "Календарь", icon: "bi-calendar3" },
   { to: "/visits/new", label: "Визит", icon: "bi-journal-plus" },

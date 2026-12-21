@@ -8,10 +8,11 @@
     @include('partials.favicon')
     @vite(['resources/css/admin.less', 'resources/js/admin/app.js'])
     <script>
-        window.__ADMIN_USER__ = @json([
+        window.__ADMIN_USER__ = {{ \Illuminate\Support\Js::from([
             'name' => auth()->user()?->name,
             'email' => auth()->user()?->email,
-        ]);
+            'role' => auth()->user()?->role?->value,
+        ]) }};
     </script>
 </head>
 <body>

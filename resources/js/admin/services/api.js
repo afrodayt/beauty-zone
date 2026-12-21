@@ -18,6 +18,11 @@ client.interceptors.response.use(
       return Promise.reject(error);
     }
 
+    // Callers that show their own error state (e.g. background refresh) opt out of the toast.
+    if (error?.config?.silent) {
+      return Promise.reject(error);
+    }
+
     const message =
       error?.response?.data?.message || error?.response?.data?.error || "Ошибка запроса. Попробуйте еще раз.";
 
@@ -33,8 +38,8 @@ function sanitizeParams(params = {}) {
 }
 
 export const api = {
-  get(url, params = {}) {
-    return client.get(url, { params: sanitizeParams(params) }).then((response) => response.data);
+  get(url, params = {}, config = {}) {
+    return client.get(url, { ...config, params: sanitizeParams(params) }).then((response) => response.data);
   },
   post(url, payload = {}) {
     return client.post(url, payload).then((response) => response.data);

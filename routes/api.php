@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\Admin\MetaController;
 use App\Http\Controllers\Api\Admin\PackageTemplateController;
 use App\Http\Controllers\Api\Admin\PaymentController;
 use App\Http\Controllers\Api\Admin\ServiceController;
+use App\Http\Controllers\Api\Admin\SiteInquiryController;
 use App\Http\Controllers\Api\Admin\StatsController;
 use App\Http\Controllers\Api\Admin\UserController;
 use App\Http\Controllers\Api\Admin\VisitController;
@@ -35,4 +36,9 @@ Route::prefix('admin')->middleware(['web', 'auth'])->name('admin.')->group(funct
     Route::apiResource('payments', PaymentController::class);
     Route::apiResource('expenses', ExpenseController::class);
     Route::apiResource('users', UserController::class)->only(['index', 'store']);
+
+    // Read-only; admins only (gate), the menu item alone is not a protection.
+    Route::get('site-inquiries', [SiteInquiryController::class, 'index'])
+        ->middleware('can:view-site-inquiries')
+        ->name('site-inquiries.index');
 });
