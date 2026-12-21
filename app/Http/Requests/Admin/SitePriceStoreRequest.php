@@ -12,6 +12,7 @@ use Illuminate\Validation\Rule;
  */
 class SitePriceStoreRequest extends FormRequest
 {
+    // Highest position a new item may get at the end of its service; at the limit the service is renumbered.
     public const SORT_ORDER_MAX = 99_999;
 
     private const PRICE_PATTERN = '/^\d{1,6}(?:[.,]\d{1,2})?$/';
@@ -32,7 +33,6 @@ class SitePriceStoreRequest extends FormRequest
         return [
             'service_id' => ['required', 'string', Rule::in($this->serviceIds())],
             ...$this->itemRules(),
-            'sort_order' => ['nullable', 'integer', 'min:0', 'max:'.self::SORT_ORDER_MAX],
         ];
     }
 
@@ -46,7 +46,6 @@ class SitePriceStoreRequest extends FormRequest
             'label' => 'название позиции',
             'price' => 'цена',
             'is_hidden' => 'показ на сайте',
-            'sort_order' => 'порядок',
             'lock_version' => 'версия',
         ];
     }
@@ -65,8 +64,6 @@ class SitePriceStoreRequest extends FormRequest
             'price.required' => 'Укажите цену.',
             'price.*' => 'Укажите цену в евро: например 45 или 45,50 (не больше 999 999,99).',
             'is_hidden.*' => 'Отметьте, показывать ли позицию на сайте.',
-            'sort_order.required' => 'Укажите порядок.',
-            'sort_order.*' => 'Порядок — целое число от 0 до '.self::SORT_ORDER_MAX.'.',
             'lock_version.*' => 'Обновите страницу и сохраните ещё раз.',
         ];
     }

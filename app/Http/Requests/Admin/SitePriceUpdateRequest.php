@@ -3,7 +3,8 @@
 namespace App\Http\Requests\Admin;
 
 /**
- * Saves an existing price item. The service and the public id cannot change.
+ * Saves an existing price item. The service, the public id and the position cannot change here
+ * (the order is saved by SitePriceReorderRequest).
  * lock_version is the version the admin started editing from.
  */
 class SitePriceUpdateRequest extends SitePriceStoreRequest
@@ -15,7 +16,6 @@ class SitePriceUpdateRequest extends SitePriceStoreRequest
     {
         return [
             ...$this->itemRules(),
-            'sort_order' => ['required', 'integer', 'min:0', 'max:'.self::SORT_ORDER_MAX],
             'lock_version' => ['required', 'integer', 'min:1'],
         ];
     }

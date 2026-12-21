@@ -229,7 +229,7 @@ class AdminSitePriceTest extends TestCase
             'service_id' => 'laser-epilation', 'label' => 'Horná pera', 'price' => '20', 'is_hidden' => true,
         ])->assertCreated()->assertJsonPath('data.id', 'laser-epilation-horna-pera-2')->assertJsonPath('data.sort_order', 20);
 
-        $this->update('laser-epilation-horna-pera', ['label' => 'Celá tvár', 'price' => '1234.50', 'sort_order' => 10])
+        $this->update('laser-epilation-horna-pera', ['label' => 'Celá tvár', 'price' => '1234.50'])
             ->assertOk()
             ->assertJsonPath('data.id', 'laser-epilation-horna-pera')
             ->assertJsonPath('data.label', 'Celá tvár');
@@ -266,7 +266,6 @@ class AdminSitePriceTest extends TestCase
         yield 'missing price' => [['price' => null], 'price'];
         yield 'price as an array' => [['price' => ['45']], 'price'];
         yield 'visibility not a boolean' => [['is_hidden' => 'maybe'], 'is_hidden'];
-        yield 'negative order' => [['sort_order' => -1], 'sort_order'];
     }
 
     #[DataProvider('invalidItems')]
@@ -372,7 +371,6 @@ class AdminSitePriceTest extends TestCase
             'label' => $current?->label ?? 'X',
             'price' => $current ? sprintf('%d.%02d', intdiv($current->price_cents, 100), $current->price_cents % 100) : '1',
             'is_hidden' => $current?->is_hidden ?? false,
-            'sort_order' => $current?->sort_order ?? 0,
             'lock_version' => $current?->lock_version ?? 1,
             ...$overrides,
         ];

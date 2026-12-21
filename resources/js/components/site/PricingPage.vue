@@ -41,20 +41,21 @@
             </button>
           </h2>
           <div v-show="isOpen(entry.service.slug)" :id="panelId(entry.service.slug)" class="bz-accordion__panel">
-            <table v-if="entry.items.length" class="bz-price-table">
+            <!-- Explicit roles: on phones the rows are laid out as a grid, which may drop native table semantics. -->
+            <table v-if="entry.items.length" class="bz-price-table" role="table">
               <caption class="visually-hidden">Cenník – {{ entry.service.name }}</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Položka</th>
-                  <th scope="col">Cena</th>
-                  <th scope="col"><span class="visually-hidden">Objednávka</span></th>
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th scope="col" role="columnheader">Položka</th>
+                  <th scope="col" role="columnheader">Cena</th>
+                  <th scope="col" role="columnheader"><span class="visually-hidden">Objednávka</span></th>
                 </tr>
               </thead>
-              <tbody>
-                <tr v-for="item in entry.items" :key="item.id">
-                  <th scope="row">{{ item.label }}</th>
-                  <td>{{ item.priceFormatted }}</td>
-                  <td class="bz-price-table__order">
+              <tbody role="rowgroup">
+                <tr v-for="item in entry.items" :key="item.id" role="row">
+                  <th scope="row" role="rowheader">{{ item.label }}</th>
+                  <td class="bz-price-table__price" role="cell">{{ fromPrice(item.priceFormatted) }}</td>
+                  <td class="bz-price-table__order" role="cell">
                     <a class="bz-arrow-link" :href="orderHref(entry.service, item.id)">
                       Objednať
                       <span class="visually-hidden">– {{ entry.service.name }}, {{ item.label }}</span>
@@ -81,7 +82,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import SiteBreadcrumbs from "./SiteBreadcrumbs.vue";
 import SiteLayout from "./SiteLayout.vue";
-import { afterPageLoad, currentHashId, orderHref, prefersReducedMotion, servicesById } from "./pageData.js";
+import { afterPageLoad, currentHashId, fromPrice, orderHref, prefersReducedMotion, servicesById } from "./pageData.js";
 
 const props = defineProps({
   pageData: { type: Object, required: true },
@@ -92,7 +93,7 @@ const byId = servicesById(catalog);
 
 const breadcrumbs = [{ label: "Úvod", href: "/" }, { label: "Cenník" }];
 
-// Prices come only from the server (config/site_catalog.php), already formatted for sk-SK / EUR.
+// Prices come only from the server (site_prices via ServiceCatalog), already formatted for sk-SK / EUR.
 const sections = (props.pageData.prices ?? [])
   .map((entry) => ({ service: byId.get(entry.serviceId), items: entry.items }))
   .filter((entry) => entry.service);

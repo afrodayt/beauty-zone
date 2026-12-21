@@ -93,7 +93,10 @@ class SitePriceSchemaCompatibilityTest extends TestCase
                 'service_id' => 'hifu', 'label' => 'Nová', 'price' => '10', 'is_hidden' => false,
             ]),
             $this->actingAs($admin)->patchJson('/api/admin/site-prices/config-hifu-face', [
-                'label' => 'Iná', 'price' => '1', 'is_hidden' => false, 'sort_order' => 0, 'lock_version' => 1,
+                'label' => 'Iná', 'price' => '1', 'is_hidden' => false, 'lock_version' => 1,
+            ]),
+            $this->actingAs($admin)->postJson('/api/admin/site-prices/reorder', [
+                'service_id' => 'hifu', 'ids' => ['config-hifu-face'], 'expected_ids' => ['config-hifu-face'],
             ]),
         ] as $response) {
             $response->assertStatus(503)->assertJsonPath('code', 'site_prices_unavailable');

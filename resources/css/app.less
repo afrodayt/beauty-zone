@@ -1342,6 +1342,49 @@ html.bz-scroll-lock {
   font-size: 0.95rem;
 }
 
+// Phone: the item name gets the full width on the left, "od … €" stays on the right,
+// and the order link moves under the name instead of squeezing a third column.
+@media (max-width: 575.98px) {
+  .bz-price-table {
+    tr {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      column-gap: 16px;
+      padding-block: 10px;
+      border-bottom: 1px solid var(--bz-rule);
+    }
+
+    th,
+    td {
+      padding: 0;
+      border-bottom: 0;
+    }
+
+    thead tr {
+      padding-top: 0;
+    }
+
+    // The column head of the order links: kept for screen readers, no room taken.
+    thead th:last-child {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+  }
+
+  .bz-price-table td.bz-price-table__order {
+    grid-column: 1 / -1;
+    text-align: left;
+  }
+
+  .bz-price-table__order .bz-arrow-link {
+    margin-block: -4px -12px;
+  }
+}
+
 .bz-inquiry {
   display: grid;
   gap: 22px;

@@ -46,6 +46,10 @@ Route::prefix('admin')->middleware(['web', 'auth'])->name('admin.')->group(funct
 
     // Public price list (Cenník and the order form); admins only. Items are hidden, never deleted.
     // Without the site_prices table (migration not run yet) the editor answers 503 and saves nothing.
+    // The order of one service's items is saved separately and atomically (drag and drop in the editor).
+    Route::post('site-prices/reorder', [SitePriceController::class, 'reorder'])
+        ->middleware(['can:manage-site-prices', EnsureSitePricesTable::class])
+        ->name('site-prices.reorder');
     Route::apiResource('site-prices', SitePriceController::class)
         ->only(['index', 'store', 'update'])
         ->parameters(['site-prices' => 'sitePrice'])

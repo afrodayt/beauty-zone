@@ -43,6 +43,11 @@ export function orderHref(service, priceId = null) {
   return `${ctaHref}?${params}`;
 }
 
+// Every public price is a starting price: "od 45 €" (the amount itself comes formatted from the server).
+export function fromPrice(priceFormatted) {
+  return `od\u00A0${priceFormatted}`;
+}
+
 export function servicesById(catalog) {
   return new Map(catalog.services.map((service) => [service.id, service]));
 }

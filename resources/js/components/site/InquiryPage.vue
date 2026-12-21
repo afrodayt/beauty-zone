@@ -23,7 +23,7 @@
           </div>
           <div v-if="sent.priceLabel">
             <dt>Položka cenníka</dt>
-            <dd>{{ sent.priceLabel }} – {{ sent.priceFormatted }}</dd>
+            <dd>{{ sent.priceLabel }} – {{ fromPrice(sent.priceFormatted) }}</dd>
           </div>
           <div v-if="sent.preferredDate">
             <dt>Preferovaný dátum</dt>
@@ -115,7 +115,7 @@
               @change="onPriceChange">
               <option value="">Bez konkrétnej položky</option>
               <option v-for="item in priceItems" :key="item.id" :value="item.id">
-                {{ item.label }} – {{ item.priceFormatted }}
+                {{ item.label }} – {{ fromPrice(item.priceFormatted) }}
               </option>
             </select>
             <p :id="hintId('price')" class="bz-field__hint">Nepovinné. Rozsah ošetrenia môžeme dohodnúť aj spolu.</p>
@@ -221,6 +221,7 @@ import { computed, nextTick, reactive, ref } from "vue";
 import PreferredDatePicker from "./PreferredDatePicker.vue";
 import SiteBreadcrumbs from "./SiteBreadcrumbs.vue";
 import SiteLayout from "./SiteLayout.vue";
+import { fromPrice } from "./pageData.js";
 
 const props = defineProps({
   pageData: { type: Object, required: true },
@@ -606,8 +607,8 @@ function applyNewPrice(price, message, body) {
   priceChange.value = {
     fromLabel: item.label,
     label: price.label,
-    from: item.priceFormatted,
-    to: price.priceFormatted,
+    from: fromPrice(item.priceFormatted),
+    to: fromPrice(price.priceFormatted),
     labelChanged: item.label !== price.label,
   };
   Object.assign(item, { label: price.label, priceCents: price.priceCents, priceFormatted: price.priceFormatted });

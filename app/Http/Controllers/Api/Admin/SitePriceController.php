@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\SitePriceReorderRequest;
 use App\Http\Requests\Admin\SitePriceStoreRequest;
 use App\Http\Requests\Admin\SitePriceUpdateRequest;
 use App\Http\Resources\Admin\SitePriceResource;
@@ -10,6 +11,7 @@ use App\Models\SitePrice;
 use App\Services\Site\ServiceCatalog;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -37,20 +39,41 @@ class SitePriceController extends Controller
     public function store(SitePriceStoreRequest $request): JsonResponse
     {
         $serviceId = $request->validated('service_id');
-        $sortOrder = $request->validated('sort_order')
-            ?? (int) SitePrice::query()->where('service_id', $serviceId)->max('sort_order') + 10;
 
+        // A new item goes to the end of its service. The service's rows are locked, so a reorder
+        // saved at the same moment cannot interleave with it (a deadlock between two saves is retried).
         // The id is made from the service and the label once; a concurrent save of the same label gets the next suffix.
         for ($attempt = 1; ; $attempt++) {
             try {
-                $price = SitePrice::query()->create([
-                    'id' => $this->newId($serviceId, $request->validated('label')),
-                    'service_id' => $serviceId,
-                    'label' => $request->validated('label'),
-                    'price_cents' => $request->priceCents(),
-                    'is_hidden' => $request->boolean('is_hidden'),
-                    'sort_order' => min($sortOrder, SitePriceStoreRequest::SORT_ORDER_MAX),
-                ]);
+                $price = DB::transaction(function () use ($request, $serviceId): ?SitePrice {
+                    // Plain locking read (an aggregate with FOR UPDATE is not portable).
+                    $orders = SitePrice::query()->where('service_id', $serviceId)->ordered()
+                        ->lockForUpdate()->pluck('sort_order', 'id');
+
+                    // Every item of a service is sent when it is reordered, so their number is limited.
+                    if ($orders->count() >= SitePriceReorderRequest::ITEMS_MAX) {
+                        return null;
+                    }
+
+                    $last = (int) $orders->max();
+                    // No room left at the end: renumber the service in its current order first.
+                    if ($last + 10 > SitePriceStoreRequest::SORT_ORDER_MAX) {
+                        $last = 0;
+                        foreach ($orders->keys() as $id) {
+                            $last += 10;
+                            SitePrice::query()->whereKey($id)->toBase()->update(['sort_order' => $last]);
+                        }
+                    }
+
+                    return SitePrice::query()->create([
+                        'id' => $this->newId($serviceId, $request->validated('label')),
+                        'service_id' => $serviceId,
+                        'label' => $request->validated('label'),
+                        'price_cents' => $request->priceCents(),
+                        'is_hidden' => $request->boolean('is_hidden'),
+                        'sort_order' => $last + 10,
+                    ]);
+                }, 3);
                 break;
             } catch (UniqueConstraintViolationException $exception) {
                 if ($attempt >= 3) {
@@ -59,7 +82,61 @@ class SitePriceController extends Controller
             }
         }
 
+        if ($price === null) {
+            return response()->json([
+                'message' => 'В этой услуге уже '.SitePriceReorderRequest::ITEMS_MAX.' позиций — скройте ненужные вместо добавления новых.',
+                'errors' => ['service_id' => ['В этой услуге уже '.SitePriceReorderRequest::ITEMS_MAX.' позиций — скройте ненужные вместо добавления новых.']],
+            ], 422);
+        }
+
         return (new SitePriceResource($price->refresh()))->response()->setStatusCode(201);
+    }
+
+    /**
+     * Saves the order of one service's items in one transaction. Only sort_order changes:
+     * labels, prices, visibility and lock_version are left alone, so unsaved edits of an item stay valid.
+     */
+    public function reorder(SitePriceReorderRequest $request): JsonResponse
+    {
+        $serviceId = $request->validated('service_id');
+        $ids = $request->ids();
+
+        // A deadlock with a concurrent save is retried.
+        return DB::transaction(function () use ($request, $serviceId, $ids): JsonResponse {
+            $current = SitePrice::query()->where('service_id', $serviceId)->ordered()->lockForUpdate()->get();
+            $currentIds = $current->modelKeys();
+
+            // Items are never deleted and never move to another service: an id outside this service is a bad request.
+            $foreign = array_values(array_diff($ids, $currentIds));
+            if ($foreign !== []) {
+                return response()->json([
+                    'message' => 'В порядке есть позиции другой услуги или несуществующие позиции. Обновите страницу.',
+                    'errors' => ['ids' => ['В порядке есть позиции другой услуги или несуществующие позиции. Обновите страницу.']],
+                ], 422);
+            }
+
+            // Someone else added an item or saved another order since this admin loaded the list.
+            if ($currentIds !== $request->expectedIds()) {
+                return response()->json([
+                    'code' => 'stale',
+                    'message' => 'Порядок этой услуги уже изменили в другом окне. Загружен актуальный порядок — переместите позицию ещё раз.',
+                    'items' => SitePriceResource::collection($current)->resolve(),
+                ], 409);
+            }
+
+            $byId = $current->keyBy(fn (SitePrice $price): string => $price->getKey());
+            foreach ($ids as $index => $id) {
+                $sortOrder = ($index + 1) * 10;
+                if ($byId[$id]->sort_order !== $sortOrder) {
+                    // toBase(): only the position changes, not even updated_at.
+                    SitePrice::query()->whereKey($id)->toBase()->update(['sort_order' => $sortOrder]);
+                }
+            }
+
+            $saved = SitePrice::query()->where('service_id', $serviceId)->ordered()->get();
+
+            return response()->json(['items' => SitePriceResource::collection($saved)->resolve()]);
+        }, 3);
     }
 
     // The id is looked up here, not by route model binding: binding would query the table before
@@ -76,7 +153,6 @@ class SitePriceController extends Controller
                 'label' => $request->validated('label'),
                 'price_cents' => $request->priceCents(),
                 'is_hidden' => $request->boolean('is_hidden'),
-                'sort_order' => $request->integer('sort_order'),
             ]);
 
         $current = new SitePriceResource($sitePrice->refresh());
