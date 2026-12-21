@@ -1,0 +1,153 @@
+<?php
+
+namespace Tests\Unit;
+
+use App\Services\Site\ServiceCatalog;
+use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+class ServiceCatalogTest extends TestCase
+{
+    public function test_it_formats_euro_cents_in_slovak_format(): void
+    {
+        $nbsp = "\u{00A0}";
+
+        $this->assertSame("45{$nbsp}€", ServiceCatalog::formatEuroCents(4500));
+        $this->assertSame("45,50{$nbsp}€", ServiceCatalog::formatEuroCents(4550));
+        $this->assertSame("0,05{$nbsp}€", ServiceCatalog::formatEuroCents(5));
+        $this->assertSame("1{$nbsp}234,50{$nbsp}€", ServiceCatalog::formatEuroCents(123450));
+        $this->assertSame("0{$nbsp}€", ServiceCatalog::formatEuroCents(0));
+    }
+
+    public function test_it_groups_prices_by_service_in_catalog_order(): void
+    {
+        $config = $this->validConfig();
+        $config['prices'] = [
+            ['id' => 'b-1', 'service_id' => 'b', 'label' => 'Druhá', 'price_cents' => 2000],
+            ['id' => 'a-1', 'service_id' => 'a', 'label' => 'Prvá', 'price_cents' => 1550],
+        ];
+
+        $list = (new ServiceCatalog($config))->priceList();
+
+        $this->assertSame(['a', 'b'], array_column($list, 'serviceId'));
+        $this->assertSame([
+            ['id' => 'a-1', 'label' => 'Prvá', 'priceCents' => 1550, 'priceFormatted' => "15,50\u{00A0}€"],
+        ], $list[0]['items']);
+    }
+
+    public function test_it_returns_empty_items_without_confirmed_prices(): void
+    {
+        $list = (new ServiceCatalog($this->validConfig()))->priceList();
+
+        $this->assertSame([[], []], array_column($list, 'items'));
+    }
+
+    public function test_it_finds_a_service_by_slug(): void
+    {
+        $catalog = new ServiceCatalog($this->validConfig());
+
+        $this->assertSame('b', $catalog->findServiceBySlug('sluzba-b')['id']);
+        $this->assertNull($catalog->findServiceBySlug('neexistuje'));
+    }
+
+    /**
+     * @return iterable<string, array{0: callable(array): array}>
+     */
+    public static function invalidConfigs(): iterable
+    {
+        yield 'no services' => [fn (array $c): array => [...$c, 'services' => []]];
+        yield 'duplicate service id' => [function (array $c): array {
+            $c['services'][1]['id'] = 'a';
+
+            return $c;
+        }];
+        yield 'duplicate slug' => [function (array $c): array {
+            $c['services'][1]['slug'] = 'sluzba-a';
+
+            return $c;
+        }];
+        yield 'numeric service id' => [function (array $c): array {
+            $c['services'][0]['id'] = '123';
+            $c['categories'][0]['services'] = ['123', 'b'];
+
+            return $c;
+        }];
+        yield 'numeric category id' => [function (array $c): array {
+            $c['categories'][0]['id'] = '7';
+
+            return $c;
+        }];
+        yield 'invalid slug' => [function (array $c): array {
+            $c['services'][0]['slug'] = 'Služba A';
+
+            return $c;
+        }];
+        yield 'missing name' => [function (array $c): array {
+            unset($c['services'][0]['name']);
+
+            return $c;
+        }];
+        yield 'unknown service in category' => [function (array $c): array {
+            $c['categories'][0]['services'][] = 'missing';
+
+            return $c;
+        }];
+        yield 'service listed twice in a category' => [function (array $c): array {
+            $c['categories'][0]['services'] = ['a', 'a', 'b'];
+
+            return $c;
+        }];
+        yield 'service without category' => [function (array $c): array {
+            $c['categories'][0]['services'] = ['a'];
+            $c['categories'][1]['services'] = ['a'];
+
+            return $c;
+        }];
+        yield 'price for unknown service' => [fn (array $c): array => [...$c, 'prices' => [
+            ['id' => 'x', 'service_id' => 'missing', 'label' => 'X', 'price_cents' => 100],
+        ]]];
+        yield 'price as float' => [fn (array $c): array => [...$c, 'prices' => [
+            ['id' => 'x', 'service_id' => 'a', 'label' => 'X', 'price_cents' => 10.5],
+        ]]];
+        yield 'price as string' => [fn (array $c): array => [...$c, 'prices' => [
+            ['id' => 'x', 'service_id' => 'a', 'label' => 'X', 'price_cents' => '1000'],
+        ]]];
+        yield 'negative price' => [fn (array $c): array => [...$c, 'prices' => [
+            ['id' => 'x', 'service_id' => 'a', 'label' => 'X', 'price_cents' => -1],
+        ]]];
+        yield 'duplicate price id' => [fn (array $c): array => [...$c, 'prices' => [
+            ['id' => 'x', 'service_id' => 'a', 'label' => 'X', 'price_cents' => 100],
+            ['id' => 'x', 'service_id' => 'b', 'label' => 'Y', 'price_cents' => 200],
+        ]]];
+    }
+
+    /**
+     * @param  callable(array): array  $mutate
+     */
+    #[DataProvider('invalidConfigs')]
+    public function test_it_rejects_an_invalid_config(callable $mutate): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        new ServiceCatalog($mutate($this->validConfig()));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function validConfig(): array
+    {
+        return [
+            'categories' => [
+                ['id' => 'prva', 'name' => 'Prvá', 'image' => '/a.webp', 'services' => ['a', 'b']],
+                ['id' => 'druha', 'name' => 'Druhá', 'image' => '/b.webp', 'services' => ['b']],
+            ],
+            'services' => [
+                ['id' => 'a', 'slug' => 'sluzba-a', 'name' => 'Služba A', 'summary' => 'Popis A.'],
+                ['id' => 'b', 'slug' => 'sluzba-b', 'name' => 'Služba B', 'summary' => 'Popis B.'],
+            ],
+            'prices' => [],
+        ];
+    }
+}

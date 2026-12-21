@@ -1,0 +1,57 @@
+<template>
+  <SiteLayout :catalog="catalog" current="services">
+    <article class="bz-shell bz-page__inner bz-service">
+      <SiteBreadcrumbs :items="breadcrumbs" />
+
+      <div class="bz-service__hero">
+        <div class="bz-service__intro">
+          <p class="bz-kicker">{{ categoryNames }}</p>
+          <h1 class="bz-page__title">{{ service.name }}</h1>
+          <p class="bz-page__lead">{{ service.summary }}</p>
+          <a class="bz-btn bz-btn--gold bz-btn--lg" :href="ctaHref">Mám záujem</a>
+        </div>
+        <div class="bz-service__media">
+          <img :src="service.image" alt="" width="960" height="720" fetchpriority="high" />
+        </div>
+      </div>
+
+      <section class="bz-service__section" aria-labelledby="bz-service-about">
+        <h2 id="bz-service-about" class="bz-service__heading">O ošetrení</h2>
+        <p class="bz-service__text">Rozsah ošetrenia a odporúčaný postup dohodneme individuálne.</p>
+      </section>
+
+      <section class="bz-service__section" aria-labelledby="bz-service-price">
+        <h2 id="bz-service-price" class="bz-service__heading">Cena</h2>
+        <p class="bz-service__text">
+          {{ service.hasPrices ? "Ceny tejto služby nájdete v cenníku." : "Cenník pre túto službu pripravujeme." }}
+        </p>
+        <a class="bz-arrow-link" :href="service.pricingUrl">
+          Pozrieť cenník
+          <span class="visually-hidden">– {{ service.name }}</span>
+          <span aria-hidden="true">→</span>
+        </a>
+      </section>
+    </article>
+  </SiteLayout>
+</template>
+
+<script setup>
+import SiteBreadcrumbs from "./SiteBreadcrumbs.vue";
+import SiteLayout from "./SiteLayout.vue";
+import { ctaHref, servicesById, servicesUrl } from "./pageData.js";
+
+const props = defineProps({
+  pageData: { type: Object, required: true },
+});
+
+const catalog = props.pageData.catalog;
+// Laravel answers 404 for an unknown slug, so the service is always in the catalog here.
+const service = servicesById(catalog).get(props.pageData.serviceId);
+
+const categoryNames = catalog.categories
+  .filter((category) => service.categoryIds.includes(category.id))
+  .map((category) => category.name)
+  .join(" · ");
+
+const breadcrumbs = [{ label: "Úvod", href: "/" }, { label: "Služby", href: servicesUrl }, { label: service.name }];
+</script>

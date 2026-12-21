@@ -1,0 +1,63 @@
+// Page data rendered by Laravel (App\Http\Controllers\SiteController) into
+// <script type="application/json" id="bz-page-data">. The catalog comes from
+// config/site_catalog.php; prices are present only on the Cenník page.
+
+export function readPageData() {
+  const el = document.getElementById("bz-page-data");
+  const data = el ? JSON.parse(el.textContent) : {};
+  return {
+    ...data,
+    catalog: data.catalog ?? { categories: [], services: [] },
+  };
+}
+
+// Header stubs until the contact/booking slices.
+export const ctaHref = "/#objednat";
+export const servicesUrl = "/sluzby";
+export const pricingUrl = "/cennik";
+
+export const navLinks = [
+  { id: "pricing", label: "Cenník", href: pricingUrl },
+  { id: "contact", label: "Kontakt", href: "/#kontakt" },
+];
+
+export function servicesById(catalog) {
+  return new Map(catalog.services.map((service) => [service.id, service]));
+}
+
+// Categories with their service links for the header menus.
+export function buildServiceMenu(catalog) {
+  const byId = servicesById(catalog);
+  return catalog.categories.map((category) => ({
+    id: category.id,
+    label: category.name,
+    items: category.serviceIds
+      .map((id) => byId.get(id))
+      .filter(Boolean)
+      .map((service) => ({ id: service.id, label: service.name, href: service.url })),
+  }));
+}
+
+// Fragment of the current URL ("#tvar" -> "tvar"), or "" when it is missing or malformed.
+export function currentHashId() {
+  try {
+    return decodeURIComponent(window.location.hash.slice(1));
+  } catch {
+    return "";
+  }
+}
+
+export function prefersReducedMotion() {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+// The browser handles the URL fragment itself while the page loads (and may move focus to <body>),
+// so client-side scrolling to "#id" runs only after the load event.
+export function afterPageLoad(callback) {
+  const run = () => requestAnimationFrame(() => callback());
+  if (document.readyState === "complete") {
+    run();
+  } else {
+    window.addEventListener("load", run, { once: true });
+  }
+}

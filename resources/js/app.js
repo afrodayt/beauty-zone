@@ -1,6 +1,6 @@
 import "./bootstrap";
 import { createApp } from "vue";
 
-import Example from "./components/Exzmple.vue";
+import BeautyZoneLanding from "./components/BeautyZoneLanding.vue";
 
-createApp(Example).mount("#app");
+createApp(BeautyZoneLanding).mount("#app");

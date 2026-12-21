@@ -1,0 +1,21 @@
+import "./bootstrap";
+import { createApp, h } from "vue";
+
+import PricingPage from "./components/site/PricingPage.vue";
+import ServiceCatalogPage from "./components/site/ServiceCatalogPage.vue";
+import ServiceDetailPage from "./components/site/ServiceDetailPage.vue";
+import { readPageData } from "./components/site/pageData.js";
+
+// Public pages besides the homepage (which stays on app.js). Laravel tells which one via page data.
+const pages = {
+  services: ServiceCatalogPage,
+  service: ServiceDetailPage,
+  pricing: PricingPage,
+};
+
+const pageData = readPageData();
+const page = pages[pageData.page];
+
+if (page) {
+  createApp({ render: () => h(page, { pageData }) }).mount("#app");
+}
