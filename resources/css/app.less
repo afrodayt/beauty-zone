@@ -827,6 +827,11 @@ html.bz-scroll-lock {
 
   .bz-hero__media {
     width: 58%;
+
+    // The portrait is wider than this narrow column: keep the face in it instead of the right edge.
+    img {
+      object-position: 78% 35%;
+    }
   }
 
   .bz-hero__copy {
@@ -1477,8 +1482,156 @@ select.bz-input {
   cursor: pointer;
 }
 
-.bz-input--date {
+// Preferred date (Vue Datepicker, PreferredDatePicker.vue): the field matches .bz-input, the calendar
+// uses the site palette. The package's dark theme sets its variables on .dp--theme-dark elements.
+.bz-datepicker {
   max-width: 260px;
+
+  &.dp--theme-dark,
+  .dp--theme-dark {
+    --dp-font-family: inherit;
+    --dp-font-size: 1rem;
+    --dp-preview-font-size: 0.9rem;
+    --dp-border-radius: 6px;
+    --dp-cell-border-radius: 6px;
+    --dp-cell-size: 40px;
+    --dp-button-height: 40px;
+    --dp-month-year-row-height: 44px;
+    --dp-month-year-row-button-size: 40px;
+    --dp-menu-min-width: 300px;
+    --dp-menu-padding: 8px;
+    --dp-input-padding: 10px 44px 10px 14px;
+    --dp-input-icon-padding: 44px;
+    --dp-background-color: var(--bz-dark-soft);
+    --dp-text-color: var(--bz-on-dark);
+    --dp-hover-color: rgba(245, 240, 234, 0.12);
+    --dp-hover-text-color: #fff;
+    --dp-hover-icon-color: var(--bz-accent);
+    --dp-primary-color: var(--bz-cta);
+    --dp-primary-disabled-color: rgba(246, 200, 105, 0.4);
+    --dp-primary-text-color: var(--bz-dark);
+    --dp-secondary-color: rgba(245, 240, 234, 0.4);
+    --dp-border-color: rgba(245, 240, 234, 0.32);
+    --dp-menu-border-color: rgba(245, 240, 234, 0.32);
+    --dp-border-color-hover: rgba(245, 240, 234, 0.5);
+    --dp-border-color-focus: var(--bz-accent);
+    --dp-disabled-color: transparent;
+    --dp-disabled-color-text: rgba(245, 240, 234, 0.4);
+    --dp-icon-color: var(--bz-on-dark-muted);
+    --dp-danger-color: #ff8a7a;
+    --dp-highlight-color: rgba(228, 176, 74, 0.2);
+  }
+
+  .dp--input {
+    min-height: 48px;
+    line-height: 1.4;
+    color-scheme: dark;
+  }
+
+  // The package marks an invalid field with a glow; the form shows it like the other fields.
+  .dp--input-invalid {
+    border-color: #ff8a7a;
+    box-shadow: none;
+  }
+
+  .dp--input-icons {
+    padding: 6px 14px;
+  }
+
+  .dp--clear-btn {
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 6px;
+  }
+
+  .dp--menu {
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+  }
+
+  .dp--today {
+    border-color: var(--bz-accent);
+  }
+
+  // A disabled day (outside min/max) is struck through, not only dimmed.
+  .dp--cell-disabled {
+    text-decoration: line-through;
+  }
+
+  // On a phone the calendar sits in the middle of the screen, with larger days to tap.
+  @media (max-width: 599.98px) {
+    &.dp--theme-dark,
+    .dp--theme-dark {
+      --dp-cell-size: 42px;
+      --dp-menu-min-width: min(316px, calc(100vw - 24px));
+    }
+
+    // The package's .dp--menu-wrapper (position: absolute) comes after .dp--centered in its CSS and wins.
+    .dp--outer-menu-wrap.dp--centered {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+    }
+  }
+}
+
+// Month header of the calendar (PreferredDatePicker.vue #month-year slot).
+.bz-datepicker__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding-bottom: 4px;
+}
+
+.bz-datepicker__title {
+  margin: 0;
+  color: var(--bz-on-dark);
+  font-weight: 600;
+}
+
+.bz-datepicker__nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--bz-on-dark);
+  font-size: 1.6rem;
+  line-height: 1;
+  cursor: pointer;
+
+  &:hover {
+    background: rgba(245, 240, 234, 0.12);
+  }
+
+  &[aria-disabled="true"] {
+    color: rgba(245, 240, 234, 0.3);
+    background: transparent;
+    cursor: default;
+  }
+}
+
+// Phone: dims the page behind the centred calendar and takes the taps meant for it (below the menu,
+// whose wrapper has z-index 99999 in the package).
+.bz-datepicker__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 99998;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+// While the form is sending, the date field looks like the other locked fields.
+.bz-inquiry__fields:disabled .bz-datepicker .dp--input {
+  cursor: progress;
+  opacity: 0.75;
 }
 
 .bz-input--area {

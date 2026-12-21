@@ -160,16 +160,15 @@
 
           <div class="bz-field">
             <label class="bz-field__label" :for="fieldId('date')">Preferovaný dátum</label>
-            <input
+            <PreferredDatePicker
               :id="fieldId('date')"
               v-model="form.date"
-              class="bz-input bz-input--date"
-              type="date"
               :min="config.dateMin"
               :max="config.dateMax"
-              :aria-invalid="errors.date ? 'true' : null"
-              :aria-describedby="describedBy('date', true)"
-              @input="clearError('date')" />
+              :invalid="!!errors.date"
+              :disabled="sending"
+              :described-by="describedBy('date', true)"
+              @update:model-value="clearError('date')" />
             <p :id="hintId('date')" class="bz-field__hint">
               Nepovinné. Ide len o želanie, termín potvrdíme telefonicky.
             </p>
@@ -215,6 +214,7 @@
 <script setup>
 import axios from "axios";
 import { computed, nextTick, reactive, ref } from "vue";
+import PreferredDatePicker from "./PreferredDatePicker.vue";
 import SiteBreadcrumbs from "./SiteBreadcrumbs.vue";
 import SiteLayout from "./SiteLayout.vue";
 

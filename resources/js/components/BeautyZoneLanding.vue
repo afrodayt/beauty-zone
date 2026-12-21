@@ -11,7 +11,7 @@
     <main id="obsah" tabindex="-1">
       <section class="bz-hero" aria-labelledby="bz-hero-title">
         <div class="bz-hero__media">
-          <img :src="heroImage" alt="" width="1536" height="1024" fetchpriority="high" />
+          <img :src="heroImage" alt="" width="1881" height="836" fetchpriority="high" />
         </div>
         <div class="bz-shell bz-hero__inner">
           <div class="bz-hero__copy">
@@ -66,7 +66,7 @@ import SiteHeader from "./site/SiteHeader.vue";
 import { buildServiceMenu, ctaHref, navLinks, pricingUrl, readPageData, servicesUrl } from "./site/pageData.js";
 
 // Ilustračné obrázky (AI), pozri BEAUTYZONE-ASSETS.md.
-const heroImage = "/images/beautyzone/hero-portrait-v1.webp";
+const heroImage = "/images/beautyzone/hero-portrait-v3.webp";
 
 // Katalóg (kategórie a služby) posiela Laravel, pozri config/site_catalog.php.
 // Karty majú vlastné nadpisy z 1. etapy; obrázok a odkaz berú z kategórie katalógu.
