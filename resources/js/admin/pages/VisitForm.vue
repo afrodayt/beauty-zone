@@ -190,7 +190,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import ClientCreateModal from "../components/ClientCreateModal.vue";
 import { api } from "../services/api";
@@ -200,9 +200,13 @@ import { formatInquiryDate, inquiryStatus } from "../services/inquiries";
 import { enumLabel } from "../services/labels";
 import { phoneToTelHref } from "../services/phone";
 import { formatSalonDateTime, salonInputToUtcIso, toSalonInput } from "../services/salonTime";
+import { createStaleGuard } from "../services/staleGuard";
 
 const route = useRoute();
 const router = useRouter();
+
+// Every async step below captures the form it was started for and changes nothing once that form is gone.
+const formGuard = createStaleGuard(() => `${route.params.id || ""}|${route.query.inquiry || ""}`);
 
 const meta = reactive({
   clients: [],
@@ -341,19 +345,30 @@ async function loadMeta() {
   meta.enums = response.enums || meta.enums;
 }
 
+// One load for the page, whatever is opened meanwhile: it replaces the client list, so it has to come before the
+// clients added by an inquiry. A failed one is repeated for the next form.
+let metaRequest = null;
+
+function ensureMeta() {
+  metaRequest ??= loadMeta().catch((exception) => {
+    metaRequest = null;
+    throw exception;
+  });
+
+  return metaRequest;
+}
+
 function addClients(clients) {
   const known = new Set(meta.clients.map((client) => client.id));
   meta.clients.push(...clients.filter((client) => !known.has(client.id)));
 }
 
 // Only reads: opening or leaving the draft changes neither the inquiry nor the calendar.
-async function loadInquiry() {
-  const id = inquiryId.value;
-
+async function loadInquiry(isCurrent) {
   try {
-    const payload = await api.get(`/site-inquiries/${encodeURIComponent(id)}`, {}, { silent: true });
+    const payload = await api.get(`/site-inquiries/${encodeURIComponent(inquiryId.value)}`, {}, { silent: true });
 
-    if (inquiryId.value !== id) {
+    if (!isCurrent()) {
       return;
     }
 
@@ -369,7 +384,7 @@ async function loadInquiry() {
     });
     inquiry.value = payload.data;
   } catch (exception) {
-    if (inquiryId.value === id) {
+    if (isCurrent()) {
       inquiryError.value =
         exception?.response?.status === 403 ? "Нет доступа к заявкам." : "Не удалось загрузить заявку.";
     }
@@ -377,13 +392,11 @@ async function loadInquiry() {
 }
 
 // After a failed save: the inquiry may be booked already (lost answer, another administrator). The draft stays.
-async function refreshInquiry() {
-  const id = inquiryId.value;
-
+async function refreshInquiry(isCurrent) {
   try {
-    const { data } = await api.get(`/site-inquiries/${encodeURIComponent(id)}`, {}, { silent: true });
+    const { data } = await api.get(`/site-inquiries/${encodeURIComponent(inquiryId.value)}`, {}, { silent: true });
 
-    if (inquiryId.value === id) {
+    if (isCurrent()) {
       inquiry.value = data;
     }
   } catch {
@@ -392,17 +405,41 @@ async function refreshInquiry() {
 }
 
 function openClientModal() {
-  eventBus.$emit(events.SHOW_CLIENT_CREATE_MODAL, { full_name: inquiry.value.name, phone: inquiry.value.phone });
+  eventBus.$emit(
+    events.SHOW_CLIENT_CREATE_MODAL,
+    { full_name: inquiry.value.name, phone: inquiry.value.phone },
+    formGuard.capture()
+  );
 }
 
-function handleClientCreated(client) {
+function handleClientCreated(client, isCurrent) {
+  if (!isCurrent()) {
+    return;
+  }
+
   addClients([client]);
   form.client_id = client.id;
 }
 
 async function loadVisit() {
+  const isCurrent = formGuard.capture();
+
+  try {
+    await ensureMeta();
+  } catch {
+    // The API client has already shown the error.
+    if (isCurrent() && inquiryId.value) {
+      inquiryError.value = "Не удалось загрузить заявку.";
+    }
+    return;
+  }
+
+  if (!isCurrent()) {
+    return;
+  }
+
   if (inquiryId.value) {
-    await loadInquiry();
+    await loadInquiry(isCurrent);
     return;
   }
 
@@ -413,10 +450,18 @@ async function loadVisit() {
     return;
   }
 
-  const id = route.params.id;
-  const { data: visit } = await api.get(`/visits/${id}`);
+  let visit;
 
-  if (route.params.id !== id) {
+  try {
+    ({ data: visit } = await api.get(`/visits/${route.params.id}`, {}, { silent: true }));
+  } catch {
+    if (isCurrent()) {
+      pushFlash("Не удалось загрузить визит. Обновите страницу.", "danger", 5000);
+    }
+    return;
+  }
+
+  if (!isCurrent()) {
     return;
   }
 
@@ -455,25 +500,34 @@ async function submitVisit() {
     payload.client_package_id = null;
   }
 
+  const isCurrent = formGuard.capture();
+  const editing = isEdit.value;
   saving.value = true;
 
   try {
     if (inquiryId.value) {
-      await saveInquiryVisit(payload);
+      await saveInquiryVisit(payload, isCurrent);
       return;
     }
 
-    if (isEdit.value) {
+    if (editing) {
       await api.put(`/visits/${route.params.id}`, payload);
-      pushFlash("Визит обновлен");
     } else {
       await api.post("/visits", payload);
-      pushFlash("Визит создан");
     }
   } finally {
-    saving.value = false;
+    // The next form has its own saving state.
+    if (isCurrent()) {
+      saving.value = false;
+    }
   }
 
+  // Saved, but the administrator is already elsewhere: do not take them away from there.
+  if (!isCurrent()) {
+    return;
+  }
+
+  pushFlash(editing ? "Визит обновлен" : "Визит создан");
   await router.push({
     path: "/clients",
     query: {
@@ -483,27 +537,32 @@ async function submitVisit() {
 }
 
 // The visit and the inquiry's BOOKED status are saved by the server together or not at all.
-async function saveInquiryVisit(payload) {
+async function saveInquiryVisit(payload, isCurrent) {
   try {
     await api.post(`/site-inquiries/${inquiry.value.id}/visit`, payload);
   } catch (exception) {
-    if (exception?.response?.status !== 422) {
-      await refreshInquiry();
+    if (isCurrent() && exception?.response?.status !== 422) {
+      await refreshInquiry(isCurrent);
     }
     return;
   }
 
-  pushFlash("Визит создан, заявка записана");
-  await router.push("/inquiries");
+  if (isCurrent()) {
+    pushFlash("Визит создан, заявка записана");
+    await router.push("/inquiries");
+  }
 }
 
 // Both visit pages share this component, so the router keeps it when only the visit or the inquiry changes:
 // the draft of one inquiry must not stay in the form of another visit.
 watch([() => route.params.id, () => route.query.inquiry], async () => {
+  formGuard.next();
+
   if (!["visit-create", "visit-edit"].includes(route.name)) {
     return;
   }
 
+  saving.value = false;
   savedVisit.value = null;
   inquiry.value = null;
   inquiryError.value = "";
@@ -511,10 +570,10 @@ watch([() => route.params.id, () => route.query.inquiry], async () => {
   await loadVisit();
 });
 
-onMounted(async () => {
-  await loadMeta();
-  await loadVisit();
-});
+onMounted(loadVisit);
+
+// The watcher above no longer runs when the page itself is left.
+onBeforeUnmount(formGuard.next);
 </script>
 
 <style scoped>

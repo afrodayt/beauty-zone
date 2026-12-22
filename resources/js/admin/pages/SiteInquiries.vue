@@ -188,7 +188,7 @@ async function saveStatus(inquiry, status) {
   savingId.value = inquiry.id;
 
   try {
-    await api.patch(`/site-inquiries/${inquiry.id}/status`, { status });
+    await api.patch(`/site-inquiries/${inquiry.id}/status`, { status, expected_status: inquiry.status });
     pushFlash("Статус заявки сохранён");
   } catch {
     // The API client has already shown the error.

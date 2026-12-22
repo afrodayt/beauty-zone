@@ -80,8 +80,13 @@ function resetForm() {
   Object.assign(form, getDefaultForm());
 }
 
+// What the modal was last opened for; replaced by every open().
+let opening = { context: null };
+
 // prefill: known fields, e.g. the name and phone from a site inquiry. Nothing is saved until "Создать".
-function open(prefill = {}) {
+// context: returned with "created", so that the page can tell which of its states the client was created for.
+function open(prefill = {}, context = null) {
+  opening = { context };
   resetForm();
   Object.assign(form, prefill);
   modalRef.value?.open();
@@ -92,13 +97,22 @@ function close() {
 }
 
 async function createClient() {
+  // Enter in a field gets here past the disabled button. One request at a time: "loading" always belongs to it.
+  if (loading.value) {
+    return;
+  }
+
+  const current = opening;
   loading.value = true;
   try {
     const response = await api.post("/clients", form);
     const createdClient = response?.data || response;
     pushFlash("Клиент создан");
-    emit("created", createdClient);
-    close();
+    emit("created", createdClient, current.context);
+    // A late answer must not close the modal opened again for something else.
+    if (opening === current) {
+      close();
+    }
   } finally {
     loading.value = false;
   }

@@ -10,6 +10,7 @@ use App\Models\SiteInquiry;
 use App\Models\Visit;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 
 /**
  * Admin handling of site inquiries: draft for the visit form, manual status, booking.
@@ -46,13 +47,18 @@ class InquiryService
         ];
     }
 
-    public function changeStatus(SiteInquiry $inquiry, InquiryStatus $status): SiteInquiry
+    /**
+     * $expected is the status the admin saw. Compared under the lock: a click in an outdated list must not
+     * bring back an inquiry that someone else has closed meanwhile.
+     */
+    public function changeStatus(SiteInquiry $inquiry, InquiryStatus $expected, InquiryStatus $status): SiteInquiry
     {
-        return DB::transaction(function () use ($inquiry, $status): SiteInquiry {
+        return DB::transaction(function () use ($inquiry, $expected, $status): SiteInquiry {
             $inquiry = SiteInquiry::query()->lockForUpdate()->findOrFail($inquiry->id);
             abort_if($inquiry->status === InquiryStatus::BOOKED, 409, 'По заявке уже создан визит, её статус не меняется.');
+            abort_if($inquiry->status !== $expected, 409, 'Статус заявки уже изменил другой пользователь. Проверьте его и повторите.');
 
-            $inquiry->forceFill(['status' => $status])->save();
+            $this->save($inquiry, ['status' => $status]);
 
             return $inquiry;
         }, self::TRANSACTION_ATTEMPTS);
@@ -71,10 +77,22 @@ class InquiryService
             abort_if($inquiry->status === InquiryStatus::CLOSED, 409, 'Заявка закрыта. Сначала верните её в работу.');
 
             $visit = $this->visits->create($data);
-            $inquiry->forceFill(['status' => InquiryStatus::BOOKED, 'visit_id' => $visit->id])->save();
+            $this->save($inquiry, ['status' => InquiryStatus::BOOKED, 'visit_id' => $visit->id]);
 
             return $visit;
         }, self::TRANSACTION_ATTEMPTS);
+    }
+
+    /**
+     * Eloquent returns false when a model listener refuses the save. Only an exception rolls the transaction back.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    private function save(SiteInquiry $inquiry, array $attributes): void
+    {
+        if (! $inquiry->forceFill($attributes)->save()) {
+            throw new RuntimeException("Site inquiry {$inquiry->id} was not saved.");
+        }
     }
 
     /**

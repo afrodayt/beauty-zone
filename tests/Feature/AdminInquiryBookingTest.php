@@ -136,6 +136,47 @@ class AdminInquiryBookingTest extends TestCase
         $this->assertDatabaseCount('visits', 0);
     }
 
+    public function test_an_outdated_status_change_does_not_revive_a_closed_inquiry(): void
+    {
+        foreach (['NEW', 'CONTACTED'] as $seen) {
+            $inquiry = $this->inquiry(['status' => $seen]);
+            $this->setStatus($inquiry, 'CLOSED')->assertOk();
+
+            // Another admin still sees the earlier status.
+            $this->setStatus($inquiry, 'CONTACTED', expected: $seen)->assertConflict();
+            $this->assertUnbooked($inquiry, InquiryStatus::CLOSED);
+        }
+    }
+
+    public function test_the_expected_status_is_compared_with_the_stored_one_and_not_with_a_stale_model(): void
+    {
+        $stale = $this->inquiry();
+        $this->setStatus($stale, 'CLOSED')->assertOk();
+        $this->assertSame(InquiryStatus::NEW, $stale->status);
+
+        try {
+            app(InquiryService::class)->changeStatus($stale, InquiryStatus::NEW, InquiryStatus::CONTACTED);
+            $this->fail('The outdated change must be refused.');
+        } catch (HttpException $exception) {
+            $this->assertSame(409, $exception->getStatusCode());
+        }
+
+        $this->assertUnbooked($stale, InquiryStatus::CLOSED);
+    }
+
+    public function test_the_expected_status_is_required(): void
+    {
+        $inquiry = $this->inquiry(['status' => 'CLOSED']);
+
+        foreach ([[], ['expected_status' => null], ['expected_status' => 'OTHER']] as $data) {
+            $this->patchJson($this->url($inquiry, '/status'), ['status' => 'CONTACTED', ...$data])
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors('expected_status');
+        }
+
+        $this->assertUnbooked($inquiry, InquiryStatus::CLOSED);
+    }
+
     public function test_booked_cannot_be_set_or_changed_by_hand(): void
     {
         $inquiry = $this->inquiry();
@@ -313,6 +354,40 @@ class AdminInquiryBookingTest extends TestCase
         $this->assertUnbooked($inquiry);
     }
 
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function vetoingEvents(): array
+    {
+        return ['saving' => ['saving'], 'updating' => ['updating']];
+    }
+
+    #[DataProvider('vetoingEvents')]
+    public function test_the_visit_is_rolled_back_when_a_listener_refuses_the_inquiry(string $event): void
+    {
+        $inquiry = $this->inquiry();
+        $visitsBeforeVeto = null;
+        // save() then returns false and throws nothing.
+        SiteInquiry::{$event}(static function () use (&$visitsBeforeVeto): bool {
+            $visitsBeforeVeto = Visit::query()->count();
+
+            return false;
+        });
+
+        try {
+            $this->book($inquiry)->assertServerError();
+        } finally {
+            SiteInquiry::flushEventListeners();
+        }
+
+        // The visit had really been inserted, so its absence now is the rollback.
+        $this->assertSame(1, $visitsBeforeVeto);
+        $this->assertUnbooked($inquiry);
+
+        // Nothing is left of the failed attempt: the same time can be booked.
+        $this->book($inquiry)->assertOk();
+    }
+
     public function test_a_closed_inquiry_is_booked_only_after_it_is_taken_back(): void
     {
         $inquiry = $this->inquiry(['status' => 'CLOSED']);
@@ -408,9 +483,15 @@ class AdminInquiryBookingTest extends TestCase
         return self::URL."/{$inquiry->id}{$suffix}";
     }
 
-    private function setStatus(SiteInquiry $inquiry, ?string $status): TestResponse
+    /**
+     * $expected: the status the admin saw, by default the current one.
+     */
+    private function setStatus(SiteInquiry $inquiry, ?string $status, ?string $expected = null): TestResponse
     {
-        return $this->patchJson($this->url($inquiry, '/status'), ['status' => $status]);
+        return $this->patchJson($this->url($inquiry, '/status'), [
+            'status' => $status,
+            'expected_status' => $expected ?? $inquiry->fresh()->status->value,
+        ]);
     }
 
     /**

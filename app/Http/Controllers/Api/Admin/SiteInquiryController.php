@@ -74,11 +74,21 @@ class SiteInquiryController extends Controller
     public function updateStatus(Request $request, SiteInquiry $siteInquiry): JsonResponse
     {
         $data = $request->validate(
-            ['status' => ['required', 'string', Rule::in(InquiryStatus::manual())]],
-            ['status.*' => 'Недопустимый статус заявки.']
+            [
+                'status' => ['required', 'string', Rule::in(InquiryStatus::manual())],
+                'expected_status' => ['required', 'string', Rule::enum(InquiryStatus::class)],
+            ],
+            [
+                'status.*' => 'Недопустимый статус заявки.',
+                'expected_status.*' => 'Не указан текущий статус заявки. Обновите страницу и повторите.',
+            ]
         );
 
-        $inquiry = $this->inquiries->changeStatus($siteInquiry, InquiryStatus::from($data['status']));
+        $inquiry = $this->inquiries->changeStatus(
+            $siteInquiry,
+            InquiryStatus::from($data['expected_status']),
+            InquiryStatus::from($data['status'])
+        );
 
         return $this->privateJson(new SiteInquiryResource($inquiry->load('visit')));
     }
