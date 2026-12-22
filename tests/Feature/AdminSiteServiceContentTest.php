@@ -6,7 +6,11 @@ use App\Enums\UserRole;
 use App\Models\Service;
 use App\Models\SiteServiceContent;
 use App\Models\User;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -153,6 +157,86 @@ class AdminSiteServiceContentTest extends TestCase
         $this->save('hifu', ['summary' => 'Štvrtý.', 'lock_version' => 1])->assertStatus(409);
 
         $this->assertSame('Tretí.', SiteServiceContent::query()->sole()->summary);
+    }
+
+    public function test_after_a_conflict_the_retry_keeps_both_admins_edits(): void
+    {
+        $this->save('hifu', ['summary' => 'Základ.', 'description' => 'Základný opis.'])->assertOk();
+        $this->save('hifu', ['summary' => 'Základ.', 'description' => 'Cudzí opis.', 'lock_version' => 1])->assertOk();
+
+        // The second admin edited the other field from version 1: refused whole, with everything needed to merge.
+        $stale = $this->save('hifu', ['summary' => 'Môj text.', 'description' => 'Základný opis.', 'lock_version' => 1])
+            ->assertStatus(409)
+            ->assertJsonPath('item.summary', 'Základ.')
+            ->assertJsonPath('item.description', 'Cudzí opis.');
+
+        $this->save('hifu', [
+            'summary' => 'Môj text.',
+            'description' => $stale->json('item.description'),
+            'lock_version' => $stale->json('item.lock_version'),
+        ])->assertOk()->assertJsonPath('data.lock_version', 3);
+
+        $saved = SiteServiceContent::query()->sole();
+        $this->assertSame(['Môj text.', 'Cudzí opis.'], [$saved->summary, $saved->description]);
+    }
+
+    /**
+     * @return iterable<string, array{0: int}>
+     */
+    public static function savedVersions(): iterable
+    {
+        yield 'first save' => [0];
+        yield 'later save' => [1];
+    }
+
+    #[DataProvider('savedVersions')]
+    public function test_the_answer_is_the_own_save_even_if_another_admin_saves_right_after(int $version): void
+    {
+        if ($version > 0) {
+            SiteServiceContent::query()->create(['service_id' => 'hifu', 'summary' => 'Pôvodný.']);
+        }
+
+        // Another admin saves at the first moment the database lets them: when the written row is no
+        // longer held by an open transaction (level 1 is the one RefreshDatabase wraps the test in).
+        $written = $intruded = false;
+        $intrude = function () use (&$written, &$intruded): void {
+            if (! $written || $intruded || DB::transactionLevel() > 1) {
+                return;
+            }
+            $intruded = true;
+            DB::table('site_service_contents')->where('service_id', 'hifu')
+                ->update(['summary' => 'Cudzí.', 'lock_version' => DB::raw('lock_version + 1')]);
+        };
+        DB::listen(function (QueryExecuted $query) use (&$written, $intrude): void {
+            if (preg_match('/^(insert into|update) "site_service_contents"/', $query->sql) === 1) {
+                $written = true;
+            }
+            $intrude();
+        });
+        Event::listen(TransactionCommitted::class, $intrude);
+
+        $this->save('hifu', ['summary' => 'Môj.', 'lock_version' => $version])
+            ->assertOk()
+            ->assertJsonPath('data.summary', 'Môj.')
+            ->assertJsonPath('data.lock_version', $version + 1);
+
+        $this->assertTrue($intruded);
+        $this->assertSame('Cudzí.', SiteServiceContent::query()->sole()->summary);
+
+        // The next save from this answer is refused instead of silently replacing the other admin's text.
+        $this->save('hifu', ['summary' => 'Môj druhý.', 'lock_version' => $version + 1])
+            ->assertStatus(409)
+            ->assertJsonPath('item.summary', 'Cudzí.');
+    }
+
+    public function test_a_save_refused_with_503_can_be_repeated_unchanged(): void
+    {
+        Schema::drop('site_service_contents');
+        $this->save('hifu', ['summary' => 'Môj text.'])->assertStatus(503);
+
+        (require database_path('migrations/2026_12_22_120000_create_site_service_contents_table.php'))->up();
+
+        $this->save('hifu', ['summary' => 'Môj text.'])->assertOk()->assertJsonPath('data.summary', 'Môj text.');
     }
 
     /**

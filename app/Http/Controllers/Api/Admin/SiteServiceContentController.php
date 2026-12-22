@@ -46,40 +46,47 @@ class SiteServiceContentController extends Controller
             'description' => $description === SiteServiceContent::defaultDescription() ? null : $description,
         ];
 
-        // Saved only if nobody else saved this service since the admin loaded it.
         $saved = $this->save($serviceId, $request->integer('lock_version'), $texts);
-        $item = $this->item($service, SiteServiceContent::query()->find($serviceId));
 
-        if (! $saved) {
+        if ($saved === null) {
             return response()->json([
                 'code' => 'stale',
                 'message' => 'Это описание уже изменили в другом окне. Проверьте актуальный текст и сохраните ещё раз.',
-                'item' => $item,
+                'item' => $this->item($service, SiteServiceContent::query()->find($serviceId)),
             ], 409);
         }
 
-        return response()->json(['data' => $item]);
+        return response()->json(['data' => $this->item($service, $saved)]);
     }
 
     /**
+     * Saves only if nobody else saved this service since the admin loaded it; null when somebody did.
+     *
+     * Returns exactly the version written here. The row is read back in the transaction of its update,
+     * while the update still locks it: read later, it could already hold another admin's save, which
+     * the editor would then take for its own.
+     *
      * @param  array{summary: ?string, description: ?string}  $texts
      */
-    private function save(string $serviceId, int $lockVersion, array $texts): bool
+    private function save(string $serviceId, int $lockVersion, array $texts): ?SiteServiceContent
     {
-        if ($lockVersion > 0) {
-            return SiteServiceContent::query()
-                ->whereKey($serviceId)
-                ->where('lock_version', $lockVersion)
-                ->increment('lock_version', 1, $texts) > 0;
-        }
-
         try {
-            DB::transaction(fn () => SiteServiceContent::query()->create(['service_id' => $serviceId, ...$texts]));
-        } catch (UniqueConstraintViolationException) {
-            return false;
-        }
+            return DB::transaction(function () use ($serviceId, $lockVersion, $texts): ?SiteServiceContent {
+                if ($lockVersion === 0) {
+                    return SiteServiceContent::query()->create(['service_id' => $serviceId, ...$texts]);
+                }
 
-        return true;
+                $updated = SiteServiceContent::query()
+                    ->whereKey($serviceId)
+                    ->where('lock_version', $lockVersion)
+                    ->increment('lock_version', 1, $texts);
+
+                return $updated > 0 ? SiteServiceContent::query()->findOrFail($serviceId) : null;
+            }, 3);
+        } catch (UniqueConstraintViolationException) {
+            // Two first saves at once: the other one created the row.
+            return null;
+        }
     }
 
     /**

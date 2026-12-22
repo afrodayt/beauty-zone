@@ -5,7 +5,12 @@
         class="alert alert-warning mb-0 d-flex flex-wrap align-items-center justify-content-between gap-2"
         role="alert">
         <span>{{ problem }}</span>
-        <button v-if="!forbidden" class="btn btn-sm btn-outline-dark" type="button" :disabled="loading" @click="load">
+        <button
+          v-if="!forbidden"
+          class="btn btn-sm btn-outline-dark"
+          type="button"
+          :disabled="loading || saving"
+          @click="load">
           Проверить снова
         </button>
       </div>
@@ -26,7 +31,7 @@
         <label class="form-label small mb-1 d-lg-none" for="service-content-select">Услуга</label>
         <select id="service-content-select" v-model="currentId" class="form-select d-lg-none">
           <option v-for="row in rows" :key="row.item.id" :value="row.item.id">
-            {{ row.item.name }}{{ isDirty(row) ? " (не сохранено)" : "" }}
+            {{ row.item.name }}{{ stateOf(row) ? ` (${stateOf(row)})` : "" }}
           </option>
         </select>
         <div class="list-group d-none d-lg-flex">
@@ -39,7 +44,7 @@
             :aria-current="row === current ? 'true' : null"
             @click="currentId = row.item.id">
             {{ row.item.name }}
-            <span v-if="isDirty(row)" class="d-block small">не сохранено</span>
+            <span v-if="stateOf(row)" class="d-block small">{{ stateOf(row) }}</span>
           </button>
         </div>
       </div>
@@ -64,7 +69,6 @@
                 lang="sk"
                 :rows="field.rows"
                 :maxlength="limits[field.key]"
-                :disabled="loading"
                 :placeholder="current.item[`default_${field.key}`]"
                 :aria-invalid="current.errors[field.key] ? 'true' : null"
                 :aria-describedby="`service-content-${field.key}-hint`" />
@@ -77,15 +81,39 @@
                   v-if="current.draft[field.key] !== current.item[`default_${field.key}`]"
                   type="button"
                   class="btn btn-sm btn-link p-0"
-                  :disabled="loading"
                   @click="current.draft[field.key] = current.item[`default_${field.key}`]">
                   Вставить исходный текст
                 </button>
               </div>
+
+              <div
+                v-if="conflicts.includes(field.key)"
+                class="alert alert-warning mt-2 mb-0"
+                role="group"
+                :aria-labelledby="`service-content-${field.key}-conflict`">
+                <p :id="`service-content-${field.key}-conflict`" class="fw-semibold mb-2">
+                  Этот текст изменили и вы, и в другом окне. Выберите, какой оставить.
+                </p>
+                <p class="small mb-1">Сейчас на сайте:</p>
+                <p class="conflict-text" lang="sk">{{ current.conflicts[field.key] }}</p>
+                <p class="small mb-1">Ваш вариант (его можно править в поле выше):</p>
+                <p class="conflict-text" lang="sk">{{ current.draft[field.key] || "Пусто: будет исходный текст" }}</p>
+                <div class="d-flex flex-wrap gap-2">
+                  <button type="button" class="btn btn-sm btn-outline-dark" @click="choose(field.key, 'mine')">
+                    Оставить мой текст
+                  </button>
+                  <button type="button" class="btn btn-sm btn-outline-dark" @click="choose(field.key, 'server')">
+                    Взять текст с сайта
+                  </button>
+                </div>
+              </div>
             </div>
 
             <div class="d-flex flex-wrap gap-2">
-              <button class="btn btn-primary" type="submit" :disabled="loading || current.saving || !isDirty(current)">
+              <button
+                class="btn btn-primary"
+                type="submit"
+                :disabled="loading || current.saving || !isDirty(current) || conflicts.length > 0">
                 <span v-if="current.saving" class="spinner-border spinner-border-sm me-1" aria-hidden="true" />
                 Сохранить
               </button>
@@ -93,10 +121,13 @@
                 v-if="isDirty(current) && !current.saving"
                 class="btn btn-outline-secondary"
                 type="button"
-                @click="reset(current)">
+                @click="resetRow(current)">
                 Отменить
               </button>
             </div>
+            <p v-if="conflicts.length" class="small text-secondary mt-2 mb-0">
+              Сохранить можно после выбора текста в каждом отмеченном поле.
+            </p>
           </div>
         </form>
       </div>
@@ -120,11 +151,19 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
 import { textParagraphs } from "../../components/site/textParagraphs.js";
 import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
+import {
+  isDirty,
+  openConflicts,
+  reconcileRows,
+  resetRow,
+  resolveConflict,
+  saveRow,
+} from "../services/serviceContentDraft.js";
 
 const fields = [
   { key: "summary", label: "Краткий текст (SK)", rows: 3, hint: "Одной строкой, без абзацев." },
@@ -139,6 +178,8 @@ const forbidden = ref(false);
 const problem = ref("");
 
 const current = computed(() => rows.value.find((row) => row.item.id === currentId.value) ?? null);
+const conflicts = computed(() => (current.value ? openConflicts(current.value) : []));
+const saving = computed(() => rows.value.some((row) => row.saving));
 
 const preview = computed(() => {
   const { draft, item } = current.value;
@@ -149,43 +190,36 @@ const preview = computed(() => {
   };
 });
 
-// The fields show what the site shows now: the saved text or the default one.
-function draftOf(item) {
-  return {
-    summary: item.summary ?? item.default_summary,
-    description: item.description ?? item.default_description,
-  };
-}
-
-const sameDraft = (a, b) => a.summary === b.summary && a.description === b.description;
-const isDirty = (row) => !sameDraft(row.draft, draftOf(row.item));
 const hasUnsaved = () => rows.value.some((row) => row.saving || isDirty(row));
 
-function reset(row) {
-  row.draft = draftOf(row.item);
-  row.errors = {};
-}
-
-// 403 and 503 (no table yet) switch the editor off; returns false for any other error.
-function markBlocked(exception) {
-  const response = exception?.response;
-
-  if (response?.status === 403) {
-    forbidden.value = true;
-    problem.value = "Нет доступа к описаниям услуг.";
-  } else if (response?.status === 503 && response.data?.code === "site_service_contents_unavailable") {
-    problem.value = response.data.message;
-  } else {
-    return false;
+function stateOf(row) {
+  if (openConflicts(row).length) {
+    return "нужно выбрать текст";
   }
 
-  rows.value = [];
-
-  return true;
+  return isDirty(row) ? "не сохранено" : "";
 }
 
+// No access or no service right now. The rows stay: drafts are lost only when the admin discards them.
+function showProblem(response, fallback) {
+  forbidden.value = response?.status === 403;
+
+  if (forbidden.value) {
+    problem.value = "Нет доступа к описаниям услуг.";
+  } else if (response?.status === 503) {
+    problem.value =
+      response.data?.code === "site_service_contents_unavailable"
+        ? response.data.message
+        : "Сервер временно недоступен.";
+  } else {
+    problem.value = fallback;
+  }
+}
+
+// Also the retry after a failure: drafts are merged with what the server has now, never replaced.
 async function load() {
-  if (loading.value) {
+  // An answer older than a save in progress must not become the base of a draft.
+  if (loading.value || saving.value) {
     return;
   }
 
@@ -194,64 +228,62 @@ async function load() {
   try {
     const payload = await api.get("/site-service-contents", {}, { silent: true });
     limits.value = payload.limits;
-    rows.value = payload.services.map((item) => reactive({ item, draft: draftOf(item), errors: {}, saving: false }));
+    rows.value = reconcileRows(rows.value, payload.services);
     currentId.value = current.value ? currentId.value : rows.value[0]?.item.id ?? "";
     problem.value = "";
+    forbidden.value = false;
   } catch (exception) {
-    if (!markBlocked(exception)) {
-      problem.value = "Не удалось загрузить описания.";
-    }
+    showProblem(exception?.response, "Не удалось загрузить описания.");
   } finally {
     loading.value = false;
   }
 }
 
 async function save(row) {
-  if (row.saving || !isDirty(row)) {
+  if (loading.value) {
     return;
   }
 
-  row.saving = true;
-  row.errors = {};
-  // Edits typed while the request runs are kept, not overwritten by the answer.
-  const sent = { ...row.draft };
+  const { outcome, response } = await saveRow(row, async (payload) => {
+    const url = `/site-service-contents/${encodeURIComponent(row.item.id)}`;
 
-  try {
-    const payload = await api.patch(
-      `/site-service-contents/${encodeURIComponent(row.item.id)}`,
-      { ...sent, lock_version: row.item.lock_version },
-      { silent: true }
-    );
-    row.item = payload.data;
-    if (sameDraft(row.draft, sent)) {
-      row.draft = draftOf(row.item);
-    }
+    return (await api.patch(url, payload, { silent: true })).data;
+  });
+
+  if (outcome === "saved") {
+    problem.value = "";
+    forbidden.value = false;
     pushFlash(`Описание сохранено: ${row.item.name}`);
-  } catch (exception) {
-    const { status, data } = exception?.response ?? {};
-
-    if (status === 422) {
-      row.errors = Object.fromEntries(
-        Object.entries(data?.errors ?? {}).map(([field, messages]) => [field, messages[0]])
-      );
-      pushFlash(row.errors.lock_version ?? "Проверьте тексты.", "danger", 5000);
-    } else if (status === 409 && data?.item) {
-      // Someone else saved first: this admin's text stays in the fields, the next save is based on the current version.
-      row.item = data.item;
-      pushFlash(
-        "Это описание уже изменили в другом окне. Ваш текст остался в полях: сохраните его ещё раз " +
-          "или нажмите «Отменить», чтобы увидеть текст с сайта.",
-        "warning",
-        12000
-      );
-    } else if (markBlocked(exception)) {
-      pushFlash("Описание не сохранено.", "danger", 8000);
-    } else {
-      pushFlash("Не удалось сохранить. Попробуйте ещё раз.", "danger", 5000);
+  } else if (outcome === "invalid") {
+    pushFlash(row.errors.lock_version ?? "Проверьте тексты.", "danger", 5000);
+  } else if (outcome === "conflict") {
+    pushFlash(
+      `Не сохранено: «${row.item.name}» уже изменили в другом окне. Выберите текст в отмеченных полях.`,
+      "warning",
+      12000
+    );
+  } else if (outcome === "merged") {
+    pushFlash(
+      `Не сохранено: «${row.item.name}» уже изменили в другом окне. Чужая правка добавлена, ваша осталась. ` +
+        "Проверьте тексты и сохраните ещё раз.",
+      "warning",
+      12000
+    );
+  } else if (outcome === "unchanged") {
+    pushFlash(`Такой текст уже сохранён: ${row.item.name}`);
+  } else if (outcome === "failed") {
+    if ([403, 503].includes(response?.status)) {
+      showProblem(response);
     }
-  } finally {
-    row.saving = false;
+    pushFlash("Описание не сохранено. Ваш текст остался в полях.", "danger", 8000);
   }
+}
+
+// The buttons disappear with the choice, so the focus goes to the field they belong to.
+async function choose(field, choice) {
+  resolveConflict(current.value, field, choice);
+  await nextTick();
+  document.getElementById(`service-content-${field}`)?.focus();
 }
 
 onBeforeRouteLeave(() => !hasUnsaved() || window.confirm("Есть несохранённые изменения. Уйти и потерять их?"));
@@ -272,6 +304,16 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnBeforeUnloa
 </script>
 
 <style scoped>
+.conflict-text {
+  max-height: 14rem;
+  overflow-y: auto;
+  padding: 0.5rem;
+  border-radius: 0.25rem;
+  background: #fff;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Close to the dark public page, not a copy of it: the exact look is behind "Открыть на сайте". */
 .preview {
   padding: 1.25rem;
