@@ -7,80 +7,46 @@ use App\Enums\PackageStatus;
 use App\Enums\VisitStatus;
 use App\Models\Client;
 use App\Models\ClientPackage;
+use App\Models\Device;
 use App\Models\PackageRedemption;
+use App\Models\Service;
+use App\Models\User;
 use App\Models\Visit;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class VisitService
 {
+    /** A deadlock with another booking is retried; every attempt re-reads its data. */
+    private const TRANSACTION_ATTEMPTS = 3;
+
+    private const LOADED_RELATIONS = ['client', 'service', 'device', 'master', 'clientPackage', 'packageRedemption'];
+
     public function create(VisitData $data): Visit
     {
         return DB::transaction(function () use ($data): Visit {
-            $this->ensureNoConflict($data);
-
-            $visit = Visit::query()->create([
-                'client_id' => $data->clientId,
-                'service_id' => $data->serviceId,
-                'device_id' => $data->deviceId,
-                'master_id' => $data->masterId,
-                'client_package_id' => $data->clientPackageId,
-                'zone' => $data->zone,
-                'starts_at' => $data->startsAtUtc,
-                'price' => $data->price,
-                'payment_method' => $data->paymentMethod,
-                'visit_status' => $data->visitStatus,
-                'master_comment' => $data->masterComment,
-                'deduct_from_package' => $data->deductFromPackage,
-            ]);
+            $deviceId = $this->reserveResources($data);
+            $visit = Visit::query()->create($this->attributes($data, $deviceId));
 
             $this->syncPackageRedemption($visit, $data);
             $this->syncClientLastVisit($visit);
 
-            return $visit->fresh([
-                'client',
-                'service',
-                'device',
-                'master',
-                'clientPackage',
-                'packageRedemption',
-            ]);
-        });
+            return $visit->fresh(self::LOADED_RELATIONS);
+        }, self::TRANSACTION_ATTEMPTS);
     }
 
     public function update(Visit $visit, VisitData $data): Visit
     {
         return DB::transaction(function () use ($visit, $data): Visit {
-            $this->ensureNoConflict($data, $visit->id);
-
-            $visit->fill([
-                'client_id' => $data->clientId,
-                'service_id' => $data->serviceId,
-                'device_id' => $data->deviceId,
-                'master_id' => $data->masterId,
-                'client_package_id' => $data->clientPackageId,
-                'zone' => $data->zone,
-                'starts_at' => $data->startsAtUtc,
-                'price' => $data->price,
-                'payment_method' => $data->paymentMethod,
-                'visit_status' => $data->visitStatus,
-                'master_comment' => $data->masterComment,
-                'deduct_from_package' => $data->deductFromPackage,
-            ]);
-            $visit->save();
+            $visit = Visit::query()->lockForUpdate()->findOrFail($visit->id);
+            $deviceId = $this->reserveResources($data, $visit->id);
+            $visit->fill($this->attributes($data, $deviceId))->save();
 
             $this->syncPackageRedemption($visit, $data);
             $this->syncClientLastVisit($visit);
 
-            return $visit->fresh([
-                'client',
-                'service',
-                'device',
-                'master',
-                'clientPackage',
-                'packageRedemption',
-            ]);
-        });
+            return $visit->fresh(self::LOADED_RELATIONS);
+        }, self::TRANSACTION_ATTEMPTS);
     }
 
     public function delete(Visit $visit): void
@@ -92,26 +58,111 @@ class VisitService
         });
     }
 
-    private function ensureNoConflict(VisitData $data, ?int $ignoreVisitId = null): void
+    /**
+     * @return array<string, mixed>
+     */
+    private function attributes(VisitData $data, ?int $deviceId): array
     {
-        if ($data->masterId === null) {
+        return [
+            'client_id' => $data->clientId,
+            'service_id' => $data->serviceId,
+            'device_id' => $deviceId,
+            'master_id' => $data->masterId,
+            'client_package_id' => $data->clientPackageId,
+            'zone' => $data->zone,
+            'starts_at' => $data->startsAtUtc,
+            'price' => $data->price,
+            'payment_method' => $data->paymentMethod,
+            'visit_status' => $data->visitStatus,
+            'master_comment' => $data->masterComment,
+            'deduct_from_package' => $data->deductFromPackage,
+        ];
+    }
+
+    /**
+     * Locks the master and the device of the visit, checks that both are free and returns the device
+     * to store: the one configured for the service, whatever the request says, or the requested one.
+     *
+     * The locks (always service, master, device) are held until the transaction ends, so bookings that
+     * share a master or a device run one after another. They must come before any plain SELECT: under
+     * REPEATABLE READ (MySQL) the first one fixes the snapshot, and a snapshot taken before the locks
+     * would miss a visit committed while this transaction was waiting.
+     */
+    private function reserveResources(VisitData $data, ?int $ignoreVisitId = null): ?int
+    {
+        // Shared: bookings only need the mapping and the duration not to change under them.
+        $service = Service::withTrashed()->sharedLock()->findOrFail($data->serviceId);
+        $deviceId = $service->required_device_id ?? $data->deviceId;
+
+        if ($data->masterId !== null) {
+            User::query()->whereKey($data->masterId)->lockForUpdate()->first(['id']);
+        }
+
+        $device = $deviceId === null ? null : Device::withTrashed()->lockForUpdate()->find($deviceId);
+
+        if (! in_array($data->visitStatus, VisitStatus::occupying(), true)) {
+            return $deviceId;
+        }
+
+        if ($service->required_device_id !== null && ($device === null || $device->trashed())) {
+            throw ValidationException::withMessages([
+                'device_id' => ['Аппарат, закреплённый за услугой, удалён. Закрепите за услугой другой аппарат.'],
+            ]);
+        }
+
+        $this->ensureNoConflict($data, $service, $device, $ignoreVisitId);
+
+        return $deviceId;
+    }
+
+    /**
+     * Visits occupy [start, end): one may begin exactly when another ends.
+     */
+    private function ensureNoConflict(VisitData $data, Service $service, ?Device $device, ?int $ignoreVisitId): void
+    {
+        if ($data->masterId === null && $device === null) {
             return;
         }
 
-        $query = Visit::query()
-            ->where('master_id', $data->masterId)
-            ->where('starts_at', $data->startsAtUtc)
-            ->whereNotIn('visit_status', [VisitStatus::CANCELED->value, VisitStatus::NO_SHOW->value]);
+        $startsAt = $data->startsAtUtc;
+        $endsAt = $startsAt->addMinutes($service->duration_minutes ?: Service::DEFAULT_DURATION_MINUTES);
 
-        if ($ignoreVisitId !== null) {
-            $query->where('id', '!=', $ignoreVisitId);
-        }
+        $overlapping = Visit::query()
+            ->with(['service' => static fn ($query) => $query->withTrashed()])
+            ->whereIn('visit_status', VisitStatus::occupying())
+            ->where('starts_at', '<', $endsAt)
+            ->where('starts_at', '>', $startsAt->subMinutes(Service::longestDurationMinutes()))
+            ->when($ignoreVisitId !== null, static fn ($query) => $query->whereKeyNot($ignoreVisitId))
+            ->orderBy('starts_at')
+            ->get()
+            ->filter(static fn (Visit $visit): bool => $visit->endsAt()->gt($startsAt));
 
-        if ($query->exists()) {
-            throw ValidationException::withMessages([
-                'starts_at' => ['Этот мастер уже занят на указанное время.'],
-            ]);
+        foreach ($overlapping as $visit) {
+            if ($data->masterId !== null && $visit->master_id === $data->masterId) {
+                $this->failBusy('Мастер уже занят', $visit);
+            }
+
+            // A visit saved before its service got a required device has none stored, but still uses it.
+            if ($device !== null && ($visit->device_id ?? $visit->service?->required_device_id) === $device->id) {
+                $this->failBusy("Аппарат «{$device->name}» уже занят", $visit);
+            }
         }
+    }
+
+    private function failBusy(string $reason, Visit $visit): never
+    {
+        $from = $visit->starts_at->toImmutable()->setTimezone(CalendarService::TIMEZONE);
+        $to = $visit->endsAt()->setTimezone(CalendarService::TIMEZONE);
+
+        throw ValidationException::withMessages([
+            'starts_at' => [sprintf(
+                '%s: %s с %s до %s. Выберите другое время.',
+                $reason,
+                $from->format('d.m.Y'),
+                $from->format('H:i'),
+                $to->format('H:i')
+            )],
+        ]);
     }
 
     private function syncPackageRedemption(Visit $visit, VisitData $data): void

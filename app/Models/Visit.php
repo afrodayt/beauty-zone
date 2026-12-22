@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\PaymentMethod;
 use App\Enums\VisitStatus;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -45,6 +46,15 @@ class Visit extends Model
             'visit_status' => VisitStatus::class,
             'deduct_from_package' => 'bool',
         ];
+    }
+
+    /**
+     * End of the visit (not included in it), from the duration of its service.
+     */
+    public function endsAt(): CarbonImmutable
+    {
+        return $this->starts_at->toImmutable()
+            ->addMinutes($this->service?->duration_minutes ?: Service::DEFAULT_DURATION_MINUTES);
     }
 
     public function client(): BelongsTo

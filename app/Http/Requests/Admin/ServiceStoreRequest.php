@@ -29,6 +29,18 @@ class ServiceStoreRequest extends FormRequest
             'duration_minutes' => ['required', 'integer', 'min:5', 'max:600'],
             'base_price' => ['required', 'numeric', 'min:0', 'max:99999999.99'],
             'is_active' => ['nullable', 'boolean'],
+            'required_device_id' => ['nullable', 'integer', Rule::exists('devices', 'id')->whereNull('deleted_at')],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'required_device_id.integer' => 'Выберите аппарат из списка.',
+            'required_device_id.exists' => 'Выбранный аппарат не найден или удалён.',
         ];
     }
 }

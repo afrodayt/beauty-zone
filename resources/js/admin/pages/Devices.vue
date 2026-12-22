@@ -58,6 +58,45 @@
           </table>
         </div>
       </div>
+
+      <div class="card shadow-sm mt-4">
+        <div class="card-header fw-semibold">Обязательный аппарат для услуги</div>
+        <div class="card-body small text-secondary">
+          Закреплённый аппарат назначается визиту автоматически, и два визита на нём не могут пересекаться по времени.
+          Для услуг без аппарата оставьте «Не требуется».
+        </div>
+        <div class="table-responsive">
+          <table class="table align-middle mb-0">
+            <thead>
+              <tr>
+                <th>Услуга</th>
+                <th>Длительность, мин</th>
+                <th>Аппарат</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="service in services" :key="service.id">
+                <td>{{ service.name }}</td>
+                <td>{{ service.duration_minutes }}</td>
+                <td>
+                  <select
+                    v-model="service.required_device_id"
+                    class="form-select form-select-sm"
+                    :aria-label="`Аппарат для услуги ${service.name}`"
+                    :disabled="savingServiceId !== null"
+                    @change="saveRequiredDevice(service)">
+                    <option :value="null">Не требуется</option>
+                    <option v-for="item in devices" :key="item.id" :value="item.id">{{ item.name }}</option>
+                  </select>
+                </td>
+              </tr>
+              <tr v-if="!services.length">
+                <td colspan="3" class="text-center text-secondary py-3">Услуг пока нет.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -68,6 +107,8 @@ import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
 
 const devices = ref([]);
+const services = ref([]);
+const savingServiceId = ref(null);
 const form = reactive({
   name: "",
   purchased_at: "",
@@ -94,5 +135,25 @@ async function createDevice() {
   await loadDevices();
 }
 
-onMounted(loadDevices);
+async function loadServices() {
+  const payload = await api.get("/services", { per_page: 200 });
+  services.value = payload.data || [];
+}
+
+async function saveRequiredDevice(service) {
+  savingServiceId.value = service.id;
+  try {
+    await api.put(`/services/${service.id}`, service);
+    pushFlash("Аппарат для услуги сохранён");
+  } finally {
+    // Also after an error: the list must show what is really saved.
+    await loadServices();
+    savingServiceId.value = null;
+  }
+}
+
+onMounted(async () => {
+  await loadDevices();
+  await loadServices();
+});
 </script>

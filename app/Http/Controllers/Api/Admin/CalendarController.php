@@ -25,7 +25,7 @@ class CalendarController extends Controller
             ? (string) $request->string('view', 'day')
             : 'day';
 
-        $date = (string) $request->string('date', now('UTC')->toDateString());
+        $date = (string) $request->string('date', now(CalendarService::TIMEZONE)->toDateString());
         $masterId = $request->filled('master_id') ? (int) $request->integer('master_id') : null;
 
         return response()->json($this->calendarService->events($view, $date, $masterId));

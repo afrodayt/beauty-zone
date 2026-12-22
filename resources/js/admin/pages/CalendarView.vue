@@ -61,6 +61,7 @@
                   {{ service.name }}
                 </option>
               </select>
+              <div v-if="quickRequiredDevice" class="form-text">Аппарат: {{ quickRequiredDevice.name }}</div>
             </div>
             <div class="col-md-2">
               <label class="form-label">Мастер</label>
@@ -74,6 +75,7 @@
             <div class="col-md-2">
               <label class="form-label">Начало</label>
               <input v-model="quickForm.starts_at" type="datetime-local" class="form-control" required />
+              <div class="form-text">Время салона (Братислава)</div>
             </div>
             <div class="col-md-1">
               <label class="form-label">Цена</label>
@@ -91,7 +93,9 @@
       <div class="card shadow-sm">
         <div class="card-header fw-semibold d-flex justify-content-between">
           <span>Расписание</span>
-          <small class="text-secondary">{{ calendar.from_utc }} - {{ calendar.to_utc }}</small>
+          <small class="text-secondary">
+            {{ formatSalonDateTime(calendar.from_utc) }} - {{ formatSalonDateTime(calendar.to_utc) }} (Братислава)
+          </small>
         </div>
         <div class="table-responsive">
           <table class="table align-middle mb-0">
@@ -101,24 +105,26 @@
                 <th>Окончание</th>
                 <th>Событие</th>
                 <th>Мастер</th>
+                <th>Оборудование</th>
                 <th>Зона</th>
                 <th>Статус</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="event in calendar.events" :key="event.id">
-                <td>{{ formatDateTime(event.starts_at) }}</td>
-                <td>{{ formatDateTime(event.ends_at) }}</td>
+                <td>{{ formatSalonDateTime(event.starts_at) }}</td>
+                <td>{{ formatSalonDateTime(event.ends_at) }}</td>
                 <td>
                   <span class="badge me-2" :style="{ backgroundColor: event.color }">&nbsp;</span>
                   {{ event.title }}
                 </td>
                 <td>{{ event.master_name || "-" }}</td>
+                <td>{{ event.device_name || "-" }}</td>
                 <td>{{ event.zone }}</td>
                 <td>{{ enumLabel(event.visit_status) }}</td>
               </tr>
               <tr v-if="!calendar.events.length">
-                <td colspan="6" class="text-center text-secondary py-4">На выбранный период событий нет.</td>
+                <td colspan="7" class="text-center text-secondary py-4">На выбранный период событий нет.</td>
               </tr>
             </tbody>
           </table>
@@ -129,19 +135,21 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
 import { enumLabel } from "../services/labels";
+import { formatSalonDateTime, salonInputToUtcIso, salonToday } from "../services/salonTime";
 
 const showQuickForm = ref(false);
 const masters = ref([]);
 const clients = ref([]);
 const services = ref([]);
+const devices = ref([]);
 
 const filters = reactive({
   view: "day",
-  date: new Date().toISOString().slice(0, 10),
+  date: salonToday(),
   master_id: "",
 });
 
@@ -166,18 +174,18 @@ const quickForm = reactive({
   deduct_from_package: false,
 });
 
-function formatDateTime(value) {
-  if (!value) {
-    return "-";
-  }
-  return new Date(value).toLocaleString("ru-RU");
-}
+// Shown for information: the server assigns the device configured for the service by itself.
+const quickRequiredDevice = computed(() => {
+  const service = services.value.find((item) => item.id === quickForm.service_id);
+  return devices.value.find((item) => item.id === service?.required_device_id) || null;
+});
 
 async function loadMeta() {
   const payload = await api.get("/meta");
   masters.value = payload.masters || [];
   clients.value = payload.clients || [];
   services.value = payload.services || [];
+  devices.value = payload.devices || [];
 }
 
 async function loadEvents() {
@@ -188,10 +196,14 @@ async function loadEvents() {
 }
 
 async function quickCreateVisit() {
-  await api.post("/calendar/quick-visit", {
-    ...quickForm,
-    starts_at: new Date(quickForm.starts_at).toISOString(),
-  });
+  const startsAt = salonInputToUtcIso(quickForm.starts_at);
+
+  if (!startsAt) {
+    pushFlash("Такого времени нет: в эту ночь часы переводят на час вперёд. Выберите другое время.", "danger", 5000);
+    return;
+  }
+
+  await api.post("/calendar/quick-visit", { ...quickForm, starts_at: startsAt });
   pushFlash("Визит создан из календаря");
   showQuickForm.value = false;
   await loadEvents();

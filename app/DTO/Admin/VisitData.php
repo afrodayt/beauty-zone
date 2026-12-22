@@ -36,7 +36,7 @@ readonly class VisitData
             masterId: isset($data['master_id']) ? (int) $data['master_id'] : null,
             clientPackageId: isset($data['client_package_id']) ? (int) $data['client_package_id'] : null,
             zone: (string) $data['zone'],
-            startsAtUtc: CarbonImmutable::parse((string) $data['starts_at'])->utc(),
+            startsAtUtc: CarbonImmutable::parse((string) $data['starts_at'])->utc()->startOfSecond(),
             price: number_format((float) $data['price'], 2, '.', ''),
             paymentMethod: PaymentMethod::from((string) $data['payment_method']),
             visitStatus: VisitStatus::from((string) $data['visit_status']),

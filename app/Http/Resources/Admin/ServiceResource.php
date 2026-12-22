@@ -21,6 +21,7 @@ class ServiceResource extends JsonResource
             'duration_minutes' => $this->duration_minutes,
             'base_price' => (float) $this->base_price,
             'is_active' => $this->is_active,
+            'required_device_id' => $this->required_device_id,
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),
         ];

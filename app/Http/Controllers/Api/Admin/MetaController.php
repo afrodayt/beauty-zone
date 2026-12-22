@@ -23,7 +23,8 @@ class MetaController extends Controller
     {
         return response()->json([
             'clients' => Client::query()->select(['id', 'full_name', 'phone'])->orderBy('full_name')->limit(200)->get(),
-            'services' => Service::query()->select(['id', 'name', 'color', 'base_price'])->where('is_active', true)->orderBy('name')->get(),
+            'services' => Service::query()->where('is_active', true)->orderBy('name')->get()
+                ->map(static fn (Service $service): array => $service->only(['id', 'name', 'color', 'base_price', 'required_device_id'])),
             'devices' => Device::query()->select(['id', 'name'])->orderBy('name')->get(),
             'masters' => User::query()
                 ->select(['id', 'name', 'email'])

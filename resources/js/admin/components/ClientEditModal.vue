@@ -84,7 +84,7 @@
               </div>
               <div class="col-md-6">
                 <div class="text-secondary">Последний визит</div>
-                <div class="fw-semibold">{{ formatDateTime(payload.client?.last_visit_at) }}</div>
+                <div class="fw-semibold">{{ formatSalonDateTime(payload.client?.last_visit_at) }}</div>
               </div>
               <div class="col-md-6">
                 <div class="text-secondary">Создан</div>
@@ -139,7 +139,7 @@
             </thead>
             <tbody>
               <tr v-for="item in payload.visits" :key="item.id">
-                <td>{{ formatDateTime(item.starts_at) }}</td>
+                <td>{{ formatSalonDateTime(item.starts_at) }}</td>
                 <td>{{ item.service?.name || "-" }}</td>
                 <td>{{ enumLabel(item.visit_status) }}</td>
                 <td>{{ formatMoney(item.price) }}</td>
@@ -207,6 +207,7 @@ import { eventBus, events } from "../services/eventBus";
 import { pushFlash } from "../services/flash";
 import { enumLabel } from "../services/labels";
 import { phoneToTelHref } from "../services/phone";
+import { formatSalonDateTime } from "../services/salonTime";
 
 const props = defineProps({
   statuses: {

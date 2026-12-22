@@ -42,19 +42,20 @@
             </div>
             <div class="col-md-4">
               <label class="form-label">Оборудование</label>
-              <select v-model.number="form.device_id" class="form-select">
+              <select v-model.number="form.device_id" class="form-select" :disabled="Boolean(requiredDeviceId)">
                 <option value="">Без оборудования</option>
                 <option v-for="device in meta.devices" :key="device.id" :value="device.id">
                   {{ device.name }}
                 </option>
               </select>
+              <div v-if="requiredDeviceId" class="form-text">Аппарат закреплён за услугой.</div>
             </div>
             <div class="col-md-4">
               <label class="form-label">Зона</label>
               <input v-model="form.zone" type="text" class="form-control" required />
             </div>
             <div class="col-md-6">
-              <label class="form-label">Начало (UTC)</label>
+              <label class="form-label">Начало (время салона, Братислава)</label>
               <input v-model="form.starts_at" type="datetime-local" class="form-control" required />
             </div>
             <div class="col-md-3">
@@ -108,8 +109,10 @@
         <div class="card-header fw-semibold">Правила и заметки</div>
         <div class="card-body small text-secondary">
           <ul class="mb-0">
-            <li>Все даты и время визитов отправляются в UTC.</li>
-            <li>Проверка конфликта идет по мастеру и starts_at.</li>
+            <li>Время визита указывается по Братиславе, даже если на устройстве другой часовой пояс.</li>
+            <li>Один мастер и один аппарат не могут быть заняты двумя визитами одновременно.</li>
+            <li>Длительность визита берётся из услуги; визиты встык разрешены.</li>
+            <li>Отменённые визиты и неявки время не занимают.</li>
             <li>Если включено списание пакета, списывается одна процедура.</li>
             <li>Суммы хранятся как DECIMAL(10,2) в EUR.</li>
           </ul>
@@ -120,12 +123,13 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive } from "vue";
+import { computed, onMounted, reactive, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
 import { enumLabel } from "../services/labels";
 import { phoneToTelHref } from "../services/phone";
+import { salonInputToUtcIso, toSalonInput } from "../services/salonTime";
 
 const route = useRoute();
 const router = useRouter();
@@ -168,21 +172,29 @@ const selectedClient = computed(
 );
 const selectedClientPhoneLink = computed(() => phoneToTelHref(selectedClient.value?.phone));
 
-function toDateTimeLocal(value) {
-  if (!value) {
-    return "";
-  }
-  const date = new Date(value);
-  const offset = date.getTimezoneOffset();
-  const normalized = new Date(date.getTime() - offset * 60 * 1000);
-  return normalized.toISOString().slice(0, 16);
-}
+const requiredDeviceId = computed(
+  () => meta.services.find((service) => service.id === form.service_id)?.required_device_id || null
+);
 
-function toUtcIso(value) {
-  if (!value) {
-    return null;
+// Mirrors the server, which assigns the configured device by itself. A device that came from the previous
+// service is cleared, so that e.g. brows picked after laser do not keep the laser busy.
+watch(requiredDeviceId, (next, previous) => {
+  if (next) {
+    form.device_id = next;
+  } else if (form.device_id === previous) {
+    form.device_id = "";
   }
-  return new Date(value).toISOString();
+});
+
+let loadedStartsAt = null;
+
+function startsAtUtc() {
+  // An untouched time is sent back as it was: in the hour repeated in autumn the input alone is ambiguous.
+  if (loadedStartsAt && toSalonInput(loadedStartsAt) === form.starts_at) {
+    return loadedStartsAt;
+  }
+
+  return salonInputToUtcIso(form.starts_at);
 }
 
 async function loadMeta() {
@@ -203,28 +215,33 @@ async function loadVisit() {
     return;
   }
 
-  const response = await api.get(`/visits/${route.params.id}`);
+  const { data: visit } = await api.get(`/visits/${route.params.id}`);
+  loadedStartsAt = visit.starts_at;
   Object.assign(form, {
-    client_id: response.client_id,
-    service_id: response.service_id,
-    device_id: response.device_id || "",
-    master_id: response.master_id || "",
-    client_package_id: response.client_package_id || "",
-    zone: response.zone,
-    starts_at: toDateTimeLocal(response.starts_at),
-    price: Number(response.price),
-    payment_method: response.payment_method,
-    visit_status: response.visit_status,
-    master_comment: response.master_comment || "",
-    deduct_from_package: Boolean(response.deduct_from_package),
+    client_id: visit.client_id,
+    service_id: visit.service_id,
+    device_id: visit.device_id || "",
+    master_id: visit.master_id || "",
+    client_package_id: visit.client_package_id || "",
+    zone: visit.zone,
+    starts_at: toSalonInput(visit.starts_at),
+    price: Number(visit.price),
+    payment_method: visit.payment_method,
+    visit_status: visit.visit_status,
+    master_comment: visit.master_comment || "",
+    deduct_from_package: Boolean(visit.deduct_from_package),
   });
 }
 
 async function submitVisit() {
-  const payload = {
-    ...form,
-    starts_at: toUtcIso(form.starts_at),
-  };
+  const startsAt = startsAtUtc();
+
+  if (!startsAt) {
+    pushFlash("Такого времени нет: в эту ночь часы переводят на час вперёд. Выберите другое время.", "danger", 5000);
+    return;
+  }
+
+  const payload = { ...form, starts_at: startsAt };
 
   if (!payload.deduct_from_package) {
     payload.client_package_id = null;
