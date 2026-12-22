@@ -36,6 +36,8 @@ class VisitRaceTest extends TestCase
 
     private ?Process $worker = null;
 
+    private ?string $workerReadyPath = null;
+
     private Service $laser;
 
     /** @var array<string, mixed> */
@@ -70,6 +72,9 @@ class VisitRaceTest extends TestCase
     protected function tearDown(): void
     {
         $this->worker?->stop(0);
+        if ($this->workerReadyPath !== null && is_file($this->workerReadyPath)) {
+            unlink($this->workerReadyPath);
+        }
 
         if ($this->ownsDatabase) {
             // A new connection: the old one may still be inside a transaction.
@@ -191,17 +196,25 @@ class VisitRaceTest extends TestCase
     {
         $connectionId = DB::selectOne('select connection_id() as id')->id;
         $ini = php_ini_loaded_file();
+        $this->workerReadyPath = sys_get_temp_dir().DIRECTORY_SEPARATOR.'bz-race-'.bin2hex(random_bytes(12));
         $this->worker = new Process([
             PHP_BINARY,
             ...($ini === false ? [] : ['-c', $ini]),
             base_path('tests/Support/race-worker.php'),
             (string) $connectionId,
             base64_encode(json_encode($this->workerVisit, JSON_THROW_ON_ERROR)),
+            $this->workerReadyPath,
         ], base_path(), timeout: 60);
         $this->worker->start();
 
-        if (! $this->worker->waitUntil(static fn (string $type, string $output): bool => str_contains($output, 'BOOKED'))) {
-            $this->fail('The worker did not book: '.$this->worker->getOutput().$this->worker->getErrorOutput());
+        // stdout may be buffered on Windows. The worker writes a marker only after it locks the device.
+        $deadline = microtime(true) + 10;
+        while (! is_file($this->workerReadyPath)) {
+            if (! $this->worker->isRunning() || microtime(true) > $deadline) {
+                $this->fail('The worker did not book: '.$this->worker->getOutput().$this->worker->getErrorOutput());
+            }
+            usleep(25_000);
+            clearstatcache(true, $this->workerReadyPath);
         }
     }
 
