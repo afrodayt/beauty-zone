@@ -10,11 +10,14 @@ use App\Http\Controllers\Api\Admin\MetaController;
 use App\Http\Controllers\Api\Admin\PackageTemplateController;
 use App\Http\Controllers\Api\Admin\PaymentController;
 use App\Http\Controllers\Api\Admin\ServiceController;
+use App\Http\Controllers\Api\Admin\ShopProductController;
+use App\Http\Controllers\Api\Admin\ShopReservationController;
 use App\Http\Controllers\Api\Admin\SiteInquiryController;
 use App\Http\Controllers\Api\Admin\SitePriceController;
 use App\Http\Controllers\Api\Admin\StatsController;
 use App\Http\Controllers\Api\Admin\UserController;
 use App\Http\Controllers\Api\Admin\VisitController;
+use App\Http\Middleware\EnsureShopTables;
 use App\Http\Middleware\EnsureSitePricesTable;
 use Illuminate\Support\Facades\Route;
 
@@ -54,4 +57,22 @@ Route::prefix('admin')->middleware(['web', 'auth'])->name('admin.')->group(funct
         ->only(['index', 'store', 'update'])
         ->parameters(['site-prices' => 'sitePrice'])
         ->middleware(['can:manage-site-prices', EnsureSitePricesTable::class]);
+
+    // Cosmetics ("Товары", "Резервы"); admins only. Products are hidden, never deleted.
+    Route::middleware(['can:manage-shop', EnsureShopTables::class])
+        ->where(['product' => '[0-9]{1,18}', 'reservation' => '[0-9]{1,18}'])
+        ->group(function (): void {
+            Route::get('shop-products', [ShopProductController::class, 'index'])->name('shop-products.index');
+            Route::post('shop-products', [ShopProductController::class, 'store'])->name('shop-products.store');
+            Route::patch('shop-products/{product}', [ShopProductController::class, 'update'])->name('shop-products.update');
+            Route::post('shop-products/{product}/stock', [ShopProductController::class, 'stock'])->name('shop-products.stock');
+            Route::post('shop-products/{product}/photo', [ShopProductController::class, 'storePhoto'])->name('shop-products.photo.store');
+            Route::delete('shop-products/{product}/photo', [ShopProductController::class, 'destroyPhoto'])->name('shop-products.photo.destroy');
+
+            Route::get('shop-reservations', [ShopReservationController::class, 'index'])->name('shop-reservations.index');
+            Route::post('shop-reservations/{reservation}/confirm', [ShopReservationController::class, 'confirm'])->name('shop-reservations.confirm');
+            Route::post('shop-reservations/{reservation}/cancel', [ShopReservationController::class, 'cancel'])->name('shop-reservations.cancel');
+            Route::post('shop-reservations/{reservation}/hand-over', [ShopReservationController::class, 'handOver'])->name('shop-reservations.hand-over');
+            Route::patch('shop-reservations/{reservation}/pickup', [ShopReservationController::class, 'pickup'])->name('shop-reservations.pickup');
+        });
 });

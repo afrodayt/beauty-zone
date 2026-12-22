@@ -11,6 +11,8 @@ import Finance from "./pages/Finance.vue";
 import Users from "./pages/Users.vue";
 import SiteInquiries from "./pages/SiteInquiries.vue";
 import SitePrices from "./pages/SitePrices.vue";
+import ShopProducts from "./pages/ShopProducts.vue";
+import ShopReservations from "./pages/ShopReservations.vue";
 
 export function createRouter() {
   return createVueRouter({
@@ -36,6 +38,13 @@ export function createRouter() {
           { path: "/users", name: "users", component: Users, meta: { breadcrumb: "Пользователи" } },
           { path: "/inquiries", name: "inquiries", component: SiteInquiries, meta: { breadcrumb: "Заявки" } },
           { path: "/prices", name: "site-prices", component: SitePrices, meta: { breadcrumb: "Услуги и цены" } },
+          { path: "/products", name: "shop-products", component: ShopProducts, meta: { breadcrumb: "Товары" } },
+          {
+            path: "/reservations",
+            name: "shop-reservations",
+            component: ShopReservations,
+            meta: { breadcrumb: "Резервы" },
+          },
           { path: "/stats", name: "stats", component: Stats, meta: { breadcrumb: "Отчеты" } },
           { path: "/finance", name: "finance", component: Finance, meta: { breadcrumb: "Финансы" } },
         ],
