@@ -17,7 +17,7 @@
 
       <section class="bz-service__section" aria-labelledby="bz-service-about">
         <h2 id="bz-service-about" class="bz-service__heading">O ošetrení</h2>
-        <p class="bz-service__text">Rozsah ošetrenia a odporúčaný postup dohodneme individuálne.</p>
+        <p v-for="(paragraph, index) in description" :key="index" class="bz-service__text">{{ paragraph }}</p>
       </section>
 
       <section class="bz-service__section" aria-labelledby="bz-service-price">
@@ -39,6 +39,7 @@
 import SiteBreadcrumbs from "./SiteBreadcrumbs.vue";
 import SiteLayout from "./SiteLayout.vue";
 import { orderHref, servicesById, servicesUrl } from "./pageData.js";
+import { textParagraphs } from "./textParagraphs.js";
 
 const props = defineProps({
   pageData: { type: Object, required: true },
@@ -47,6 +48,9 @@ const props = defineProps({
 const catalog = props.pageData.catalog;
 // Laravel answers 404 for an unknown slug, so the service is always in the catalog here.
 const service = servicesById(catalog).get(props.pageData.serviceId);
+
+// Plain text saved in the admin or the default one; Vue escapes it.
+const description = textParagraphs(props.pageData.serviceDescription);
 
 const categoryNames = catalog.categories
   .filter((category) => service.categoryIds.includes(category.id))
