@@ -80,8 +80,10 @@ function resetForm() {
   Object.assign(form, getDefaultForm());
 }
 
-function open() {
+// prefill: known fields, e.g. the name and phone from a site inquiry. Nothing is saved until "Создать".
+function open(prefill = {}) {
   resetForm();
+  Object.assign(form, prefill);
   modalRef.value?.open();
 }
 

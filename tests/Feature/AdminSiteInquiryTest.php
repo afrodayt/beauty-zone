@@ -70,7 +70,7 @@ class AdminSiteInquiryTest extends TestCase
         $response = $this->actingAs($this->user(UserRole::ADMIN))->getJson(self::URL)->assertOk();
 
         $this->assertSame(
-            ['id', 'name', 'phone', 'service_name', 'price_label', 'price_formatted', 'preferred_date', 'comment', 'created_at'],
+            ['id', 'name', 'phone', 'service_name', 'price_label', 'price_formatted', 'preferred_date', 'comment', 'status', 'visit', 'created_at'],
             array_keys($response->json('data.0'))
         );
         $this->assertStringNotContainsString('idempotency', $response->getContent());

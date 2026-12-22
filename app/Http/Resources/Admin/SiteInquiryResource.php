@@ -30,6 +30,14 @@ class SiteInquiryResource extends JsonResource
                 : ServiceCatalog::formatEuroCents($this->price_cents),
             'preferred_date' => $this->preferred_date?->toDateString(),
             'comment' => $this->comment,
+            'status' => $this->status->value,
+            // The visit's own current status: a canceled or deleted visit does not reopen the inquiry.
+            'visit' => $this->visit === null ? null : [
+                'id' => $this->visit->id,
+                'visit_status' => $this->visit->visit_status->value,
+                'starts_at' => $this->visit->starts_at->toIso8601String(),
+                'deleted' => $this->visit->trashed(),
+            ],
             'created_at' => $this->created_at?->toIso8601String(),
         ];
     }

@@ -6,7 +6,45 @@
           {{ isEdit ? "Редактирование визита" : "Создание визита" }}
         </div>
         <div class="card-body">
-          <form class="row g-3" @submit.prevent="submitVisit">
+          <div v-if="inquiryId && !inquiry" class="alert mb-0" :class="inquiryError ? 'alert-danger' : 'alert-light'">
+            {{ inquiryError || "Загрузка заявки…" }}
+            <RouterLink to="/inquiries" class="alert-link">К заявкам</RouterLink>
+          </div>
+          <div v-if="inquiry" class="alert alert-info">
+            <div class="fw-semibold">
+              Заявка с сайта
+              <span class="badge ms-1" :class="inquiryStatus(inquiry.status).badge">
+                {{ inquiryStatus(inquiry.status).label }}
+              </span>
+            </div>
+            <div>
+              {{ inquiry.name }},
+              <a :href="phoneToTelHref(inquiry.phone)" class="alert-link">{{ inquiry.phone }}</a>
+            </div>
+            <div>
+              {{ [inquiry.service_name, inquiry.price_label, inquiry.price_formatted].filter(Boolean).join(" — ") }}
+            </div>
+            <div>Желаемая дата: {{ formatInquiryDate(inquiry.preferred_date) }}</div>
+            <div v-if="inquiry.comment" class="inquiry-comment">Комментарий: {{ inquiry.comment }}</div>
+            <hr class="my-2" />
+            <div v-if="inquiryOpen" class="small">
+              Это черновик: визит появится только после кнопки «Создать». Клиенту ничего не отправляется.
+            </div>
+            <div v-else-if="inquiry.status === 'CLOSED'">
+              Заявка закрыта. Чтобы записать клиента, верните её в работу.
+              <RouterLink to="/inquiries" class="alert-link">К списку заявок</RouterLink>
+            </div>
+            <div v-else>
+              <template v-if="inquiry.visit && !inquiry.visit.deleted">
+                Визит по заявке уже создан: {{ formatSalonDateTime(inquiry.visit.starts_at) }},
+                {{ enumLabel(inquiry.visit.visit_status) }}.
+                <RouterLink :to="`/visits/${inquiry.visit.id}/edit`" class="alert-link">Открыть визит</RouterLink>
+              </template>
+              <template v-else>Визит по заявке был создан и удалён.</template>
+              Второй визит из этой заявки не создаётся.
+            </div>
+          </div>
+          <form v-if="!inquiryId || inquiryOpen" class="row g-3" @submit.prevent="submitVisit">
             <div class="col-md-6">
               <label class="form-label">Клиент</label>
               <select v-model.number="form.client_id" class="form-select" required>
@@ -21,6 +59,24 @@
                   Позвонить: {{ selectedClient?.phone }}
                 </a>
               </div>
+              <div v-if="inquiry" class="mt-2">
+                <div v-if="clientHint" class="form-text mt-0">{{ clientHint }}</div>
+                <div class="d-flex flex-wrap gap-2 mt-1">
+                  <template v-if="!form.client_id">
+                    <button
+                      v-for="client in draft.clients"
+                      :key="client.id"
+                      type="button"
+                      class="btn btn-sm btn-outline-primary"
+                      @click="form.client_id = client.id">
+                      {{ client.full_name }} ({{ client.phone }})
+                    </button>
+                  </template>
+                  <button type="button" class="btn btn-sm btn-outline-secondary" @click="openClientModal">
+                    Создать клиента из заявки
+                  </button>
+                </div>
+              </div>
             </div>
             <div class="col-md-6">
               <label class="form-label">Услуга</label>
@@ -30,11 +86,14 @@
                   {{ service.name }}
                 </option>
               </select>
+              <div v-if="inquiry && !draft.service_id" class="form-text">
+                Для «{{ inquiry.service_name }}» нет однозначной услуги в справочнике. Выберите её вручную.
+              </div>
             </div>
             <div class="col-md-4">
               <label class="form-label">Мастер</label>
-              <select v-model.number="form.master_id" class="form-select">
-                <option value="">Без мастера</option>
+              <select v-model.number="form.master_id" class="form-select" :required="Boolean(inquiry)">
+                <option value="">{{ inquiry ? "Выберите мастера" : "Без мастера" }}</option>
                 <option v-for="master in meta.masters" :key="master.id" :value="master.id">
                   {{ master.name }}
                 </option>
@@ -76,7 +135,7 @@
             <div class="col-md-4">
               <label class="form-label">Статус визита</label>
               <select v-model="form.visit_status" class="form-select" required>
-                <option v-for="status in meta.enums.visit_statuses" :key="status" :value="status">
+                <option v-for="status in visitStatuses" :key="status" :value="status">
                   {{ enumLabel(status) }}
                 </option>
               </select>
@@ -99,12 +158,16 @@
               </select>
             </div>
             <div class="col-12 d-flex gap-2">
-              <button class="btn btn-primary" type="submit">{{ isEdit ? "Сохранить" : "Создать" }}</button>
-              <RouterLink class="btn btn-outline-secondary" to="/calendar">Перейти в календарь</RouterLink>
+              <button class="btn btn-primary" type="submit" :disabled="saving">
+                {{ isEdit ? "Сохранить" : "Создать" }}
+              </button>
+              <RouterLink v-if="inquiry" class="btn btn-outline-secondary" to="/inquiries">Отмена</RouterLink>
+              <RouterLink v-else class="btn btn-outline-secondary" to="/calendar">Перейти в календарь</RouterLink>
             </div>
           </form>
         </div>
       </div>
+      <ClientCreateModal :statuses="meta.enums.client_statuses" @created="handleClientCreated" />
     </div>
 
     <div class="col-lg-4">
@@ -129,11 +192,14 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import ClientCreateModal from "../components/ClientCreateModal.vue";
 import { api } from "../services/api";
+import { eventBus, events } from "../services/eventBus";
 import { pushFlash } from "../services/flash";
+import { formatInquiryDate, inquiryStatus } from "../services/inquiries";
 import { enumLabel } from "../services/labels";
 import { phoneToTelHref } from "../services/phone";
-import { salonInputToUtcIso, toSalonInput } from "../services/salonTime";
+import { formatSalonDateTime, salonInputToUtcIso, toSalonInput } from "../services/salonTime";
 
 const route = useRoute();
 const router = useRouter();
@@ -145,27 +211,60 @@ const meta = reactive({
   masters: [],
   active_packages: [],
   enums: {
+    client_statuses: ["NEW", "ACTIVE", "LOST"],
     visit_statuses: ["SCHEDULED", "ARRIVED", "CANCELED", "NO_SHOW"],
     payment_methods: ["CASH", "CARD", "TRANSFER", "PACKAGE"],
   },
 });
 
-const form = reactive({
-  client_id: "",
-  service_id: "",
-  device_id: "",
-  master_id: "",
-  client_package_id: "",
-  zone: "Тело",
-  starts_at: "",
-  price: 0,
-  payment_method: "CASH",
-  visit_status: "SCHEDULED",
-  master_comment: "",
-  deduct_from_package: false,
-});
+function getDefaultForm() {
+  return {
+    client_id: "",
+    service_id: "",
+    device_id: "",
+    master_id: "",
+    client_package_id: "",
+    zone: "Тело",
+    starts_at: "",
+    price: 0,
+    payment_method: "CASH",
+    visit_status: "SCHEDULED",
+    master_comment: "",
+    deduct_from_package: false,
+  };
+}
+
+const form = reactive(getDefaultForm());
+const saving = ref(false);
 
 const isEdit = computed(() => Boolean(route.params.id));
+
+// Draft from a site inquiry: the address holds only its id, the data comes from the admin-only API.
+const inquiryId = computed(() => (isEdit.value ? "" : String(route.query.inquiry || "")));
+const inquiry = ref(null);
+const draft = ref({ client_id: null, service_id: null, price: null, clients: [] });
+const inquiryError = ref("");
+
+const inquiryOpen = computed(() => ["NEW", "CONTACTED"].includes(inquiry.value?.status));
+
+const clientHint = computed(() => {
+  if (form.client_id) {
+    return form.client_id === draft.value.client_id
+      ? "Клиент найден по телефону из заявки. Его карточка не изменяется."
+      : "";
+  }
+
+  return draft.value.clients.length
+    ? "Возможно, это один из клиентов с похожим номером. Проверьте, прежде чем создавать нового:"
+    : "Клиента с этим телефоном не найдено. Выберите из списка или создайте нового.";
+});
+
+// A visit booked from an inquiry has to take the time.
+const visitStatuses = computed(() =>
+  inquiry.value
+    ? meta.enums.visit_statuses.filter((status) => ["SCHEDULED", "ARRIVED"].includes(status))
+    : meta.enums.visit_statuses
+);
 
 const filteredPackages = computed(() =>
   meta.active_packages.filter((item) => Number(item.client_id) === Number(form.client_id))
@@ -242,7 +341,71 @@ async function loadMeta() {
   meta.enums = response.enums || meta.enums;
 }
 
+function addClients(clients) {
+  const known = new Set(meta.clients.map((client) => client.id));
+  meta.clients.push(...clients.filter((client) => !known.has(client.id)));
+}
+
+// Only reads: opening or leaving the draft changes neither the inquiry nor the calendar.
+async function loadInquiry() {
+  const id = inquiryId.value;
+
+  try {
+    const payload = await api.get(`/site-inquiries/${encodeURIComponent(id)}`, {}, { silent: true });
+
+    if (inquiryId.value !== id) {
+      return;
+    }
+
+    draft.value = payload.draft;
+    // The form's client list is limited, the matching clients may be outside it.
+    addClients(payload.draft.clients);
+    Object.assign(form, {
+      client_id: payload.draft.client_id || "",
+      service_id: payload.draft.service_id || "",
+      price: payload.draft.price ?? 0,
+      // Not known from the inquiry: chosen by the administrator, no default.
+      zone: "",
+    });
+    inquiry.value = payload.data;
+  } catch (exception) {
+    if (inquiryId.value === id) {
+      inquiryError.value =
+        exception?.response?.status === 403 ? "Нет доступа к заявкам." : "Не удалось загрузить заявку.";
+    }
+  }
+}
+
+// After a failed save: the inquiry may be booked already (lost answer, another administrator). The draft stays.
+async function refreshInquiry() {
+  const id = inquiryId.value;
+
+  try {
+    const { data } = await api.get(`/site-inquiries/${encodeURIComponent(id)}`, {}, { silent: true });
+
+    if (inquiryId.value === id) {
+      inquiry.value = data;
+    }
+  } catch {
+    // The error of the save itself has already been shown.
+  }
+}
+
+function openClientModal() {
+  eventBus.$emit(events.SHOW_CLIENT_CREATE_MODAL, { full_name: inquiry.value.name, phone: inquiry.value.phone });
+}
+
+function handleClientCreated(client) {
+  addClients([client]);
+  form.client_id = client.id;
+}
+
 async function loadVisit() {
+  if (inquiryId.value) {
+    await loadInquiry();
+    return;
+  }
+
   if (!isEdit.value) {
     if (route.query.client_id) {
       form.client_id = Number(route.query.client_id);
@@ -250,7 +413,13 @@ async function loadVisit() {
     return;
   }
 
-  const { data: visit } = await api.get(`/visits/${route.params.id}`);
+  const id = route.params.id;
+  const { data: visit } = await api.get(`/visits/${id}`);
+
+  if (route.params.id !== id) {
+    return;
+  }
+
   savedVisit.value = visit;
   Object.assign(form, {
     client_id: visit.client_id,
@@ -269,6 +438,10 @@ async function loadVisit() {
 }
 
 async function submitVisit() {
+  if (saving.value) {
+    return;
+  }
+
   const startsAt = startsAtUtc();
 
   if (!startsAt) {
@@ -282,12 +455,23 @@ async function submitVisit() {
     payload.client_package_id = null;
   }
 
-  if (isEdit.value) {
-    await api.put(`/visits/${route.params.id}`, payload);
-    pushFlash("Визит обновлен");
-  } else {
-    await api.post("/visits", payload);
-    pushFlash("Визит создан");
+  saving.value = true;
+
+  try {
+    if (inquiryId.value) {
+      await saveInquiryVisit(payload);
+      return;
+    }
+
+    if (isEdit.value) {
+      await api.put(`/visits/${route.params.id}`, payload);
+      pushFlash("Визит обновлен");
+    } else {
+      await api.post("/visits", payload);
+      pushFlash("Визит создан");
+    }
+  } finally {
+    saving.value = false;
   }
 
   await router.push({
@@ -298,8 +482,44 @@ async function submitVisit() {
   });
 }
 
+// The visit and the inquiry's BOOKED status are saved by the server together or not at all.
+async function saveInquiryVisit(payload) {
+  try {
+    await api.post(`/site-inquiries/${inquiry.value.id}/visit`, payload);
+  } catch (exception) {
+    if (exception?.response?.status !== 422) {
+      await refreshInquiry();
+    }
+    return;
+  }
+
+  pushFlash("Визит создан, заявка записана");
+  await router.push("/inquiries");
+}
+
+// Both visit pages share this component, so the router keeps it when only the visit or the inquiry changes:
+// the draft of one inquiry must not stay in the form of another visit.
+watch([() => route.params.id, () => route.query.inquiry], async () => {
+  if (!["visit-create", "visit-edit"].includes(route.name)) {
+    return;
+  }
+
+  savedVisit.value = null;
+  inquiry.value = null;
+  inquiryError.value = "";
+  Object.assign(form, getDefaultForm());
+  await loadVisit();
+});
+
 onMounted(async () => {
   await loadMeta();
   await loadVisit();
 });
 </script>
+
+<style scoped>
+.inquiry-comment {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+</style>

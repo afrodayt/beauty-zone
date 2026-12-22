@@ -41,10 +41,15 @@ Route::prefix('admin')->middleware(['web', 'auth'])->name('admin.')->group(funct
     Route::apiResource('expenses', ExpenseController::class);
     Route::apiResource('users', UserController::class)->only(['index', 'store']);
 
-    // Read-only; admins only (gate), the menu item alone is not a protection.
-    Route::get('site-inquiries', [SiteInquiryController::class, 'index'])
-        ->middleware('can:view-site-inquiries')
-        ->name('site-inquiries.index');
+    // Admins only (gate), the menu item alone is not a protection.
+    Route::middleware('can:view-site-inquiries')->group(function (): void {
+        Route::get('site-inquiries', [SiteInquiryController::class, 'index'])->name('site-inquiries.index');
+        Route::get('site-inquiries/{siteInquiry}', [SiteInquiryController::class, 'show'])->name('site-inquiries.show');
+        Route::patch('site-inquiries/{siteInquiry}/status', [SiteInquiryController::class, 'updateStatus'])
+            ->name('site-inquiries.status.update');
+        Route::post('site-inquiries/{siteInquiry}/visit', [SiteInquiryController::class, 'storeVisit'])
+            ->name('site-inquiries.visit.store');
+    });
 
     // Public price list (Cenník and the order form); admins only. Items are hidden, never deleted.
     // Without the site_prices table (migration not run yet) the editor answers 503 and saves nothing.
