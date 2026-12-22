@@ -22,12 +22,13 @@ class VisitResource extends JsonResource
                 'phone' => $this->client->phone,
             ]),
             'service_id' => $this->service_id,
-            'service' => $this->whenLoaded('service', fn (): array => [
+            'service' => $this->whenLoaded('service', fn () => $this->service ? [
                 'id' => $this->service->id,
                 'name' => $this->service->name,
                 'color' => $this->service->color,
                 'duration_minutes' => $this->service->duration_minutes,
-            ]),
+            ] : null),
+            'duration_minutes' => $this->duration_minutes,
             'device_id' => $this->device_id,
             'device' => $this->whenLoaded('device', fn () => $this->device ? [
                 'id' => $this->device->id,

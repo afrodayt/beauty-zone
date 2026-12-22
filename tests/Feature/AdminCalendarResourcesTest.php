@@ -14,6 +14,7 @@ use App\Models\Visit;
 use App\Services\Admin\VisitService;
 use Database\Seeders\CalendarResourcesDemoSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
@@ -194,37 +195,188 @@ class AdminCalendarResourcesTest extends TestCase
         $this->book($this->brows, null, '2027-01-15T10:00:00+01:00')->assertOk();
     }
 
-    public function test_visits_saved_before_the_mapping_still_occupy_the_device(): void
+    public function test_a_visit_keeps_its_booked_duration(): void
     {
-        $service = $this->service('later-mapped', 60);
-        $this->book($service, $this->masterOne, '2027-01-15T10:00:00+01:00')
+        $id = $this->book($this->laser, $this->masterOne, '2027-01-15T10:00:00+01:00')
             ->assertOk()
-            ->assertJsonPath('data.device_id', null);
-        $service->update(['required_device_id' => $this->laserDevice->id]);
+            ->assertJsonPath('data.duration_minutes', 60)
+            ->json('data.id');
+        $this->laser->update(['duration_minutes' => 120]);
 
-        $this->book($this->laser, $this->masterTwo, '2027-01-15T10:30:00+01:00')->assertUnprocessable();
+        // The longer service does not reach into the next hour of the existing visit.
+        $this->book($this->laser, $this->masterTwo, '2027-01-15T11:00:00+01:00')
+            ->assertOk()
+            ->assertJsonPath('data.duration_minutes', 120);
+        $this->change($id, $this->laser, $this->masterOne, '2027-01-15T10:00:00+01:00', ['master_comment' => 'Note'])
+            ->assertOk()
+            ->assertJsonPath('data.duration_minutes', 60);
+        $this->change($id, $this->laser, $this->masterOne, '2027-01-15T09:00:00+01:00')
+            ->assertOk()
+            ->assertJsonPath('data.duration_minutes', 60);
+
+        $events = $this->getJson('/api/admin/calendar?date=2027-01-15')->assertOk()->json('events');
+        $this->assertSame('2027-01-15T09:00:00+00:00', $events[0]['ends_at']);
+
+        // Another service brings its own duration.
+        $this->change($id, $this->brows, $this->masterOne, '2027-01-15T09:00:00+01:00')
+            ->assertOk()
+            ->assertJsonPath('data.duration_minutes', 45);
     }
 
-    public function test_required_device_is_configured_through_the_service_api(): void
+    public function test_a_visit_keeps_its_device_when_the_service_gets_another_one(): void
     {
-        $url = "/api/admin/services/{$this->brows->id}";
-        $payload = ['name' => 'Brows', 'code' => 'brows', 'duration_minutes' => 45, 'base_price' => 0];
-
-        $this->putJson($url, [...$payload, 'required_device_id' => $this->laserDevice->id])
+        $startsAt = '2027-01-15T10:00:00+01:00';
+        $id = $this->book($this->laser, $this->masterOne, $startsAt)->assertOk()->json('data.id');
+        $newLaser = Device::query()->create(['name' => 'New laser', 'cost' => 0]);
+        $this->requireDevice($this->laser, $newLaser->id)
             ->assertOk()
-            ->assertJsonPath('data.required_device_id', $this->laserDevice->id);
-        // A client that does not know the field does not clear it.
-        $this->putJson($url, $payload)->assertOk()->assertJsonPath('data.required_device_id', $this->laserDevice->id);
-        $this->putJson($url, [...$payload, 'required_device_id' => 999999])
-            ->assertUnprocessable()
-            ->assertJsonPath('errors.required_device_id.0', 'Выбранный аппарат не найден или удалён.');
+            ->assertJsonPath('meta.allocated_visits', 0);
+
+        foreach ([[], ['device_id' => null], ['device_id' => $this->endospheresDevice->id]] as $extra) {
+            $this->change($id, $this->laser, $this->masterOne, $startsAt, ['price' => 20, ...$extra])
+                ->assertOk()
+                ->assertJsonPath('data.device_id', $this->laserDevice->id);
+        }
+        $this->change($id, $this->laser, $this->masterOne, '2027-01-15T10:15:00+01:00')
+            ->assertOk()
+            ->assertJsonPath('data.device_id', $this->laserDevice->id);
+
+        // Moving to the new device is an explicit choice and is checked.
+        $busy = $this->book($this->laser, $this->masterTwo, $startsAt)
+            ->assertOk()
+            ->assertJsonPath('data.device_id', $newLaser->id)
+            ->json('data.id');
+        $move = fn (): TestResponse => $this->change(
+            $id,
+            $this->laser,
+            $this->masterOne,
+            '2027-01-15T10:15:00+01:00',
+            ['device_id' => $newLaser->id]
+        );
+        $move()->assertUnprocessable();
+        $this->deleteJson("/api/admin/visits/{$busy}")->assertOk();
+        $move()->assertOk()->assertJsonPath('data.device_id', $newLaser->id);
+    }
+
+    public function test_an_update_without_a_device_field_keeps_an_optional_device(): void
+    {
+        $startsAt = '2027-01-15T10:00:00+01:00';
+        $id = $this->book($this->brows, $this->masterOne, $startsAt, ['device_id' => $this->laserDevice->id])
+            ->assertOk()
+            ->json('data.id');
+
+        $this->change($id, $this->brows, $this->masterOne, $startsAt)
+            ->assertOk()
+            ->assertJsonPath('data.device_id', $this->laserDevice->id);
+        $this->change($id, $this->brows, $this->masterOne, $startsAt, ['device_id' => null])
+            ->assertOk()
+            ->assertJsonPath('data.device_id', null);
+    }
+
+    public function test_visits_that_already_overlap_can_be_edited_but_not_rebooked(): void
+    {
+        $startsAt = '2027-01-15T10:00:00+01:00';
+        $first = $this->storedVisit($this->laser, $this->masterOne, '2027-01-15 09:00:00', $this->laserDevice);
+        $this->storedVisit($this->laser, $this->masterTwo, '2027-01-15 09:30:00', $this->laserDevice);
+
+        foreach ([['master_comment' => 'Note'], ['price' => 55], ['visit_status' => 'ARRIVED']] as $extra) {
+            $this->change($first->id, $this->laser, $this->masterOne, $startsAt, $extra)->assertOk();
+        }
+        $this->change($first->id, $this->laser, $this->masterOne, '2027-01-15T10:05:00+01:00')->assertUnprocessable();
+        $this->change($first->id, $this->laser, null, $startsAt)->assertUnprocessable();
+
+        // Giving the time up is possible, taking it again is not.
+        $this->change($first->id, $this->laser, $this->masterOne, $startsAt, ['visit_status' => 'NO_SHOW'])->assertOk();
+        $this->change($first->id, $this->laser, $this->masterOne, $startsAt)->assertUnprocessable();
+    }
+
+    public function test_assigning_a_required_device_allocates_unfinished_visits_and_reports_overlaps(): void
+    {
+        $this->travelTo('2027-01-15 09:30:00');
+        $service = $this->service('later-mapped', 60);
+        $finished = $this->storedVisit($service, $this->masterOne, '2027-01-15 08:00:00');
+        $current = $this->storedVisit($service, $this->masterOne, '2027-01-15 09:00:00');
+        $canceled = $this->storedVisit($service, $this->masterOne, '2027-01-15 12:00:00', null, VisitStatus::CANCELED);
+        $other = $this->storedVisit($service, $this->masterOne, '2027-01-15 14:00:00', $this->endospheresDevice);
+        $laserVisit = $this->storedVisit($this->laser, $this->masterTwo, '2027-01-15 09:45:00', $this->laserDevice);
+
+        $this->requireDevice($service, $this->laserDevice->id)
+            ->assertOk()
+            ->assertJsonPath('data.required_device_id', $this->laserDevice->id)
+            ->assertJsonPath('meta.allocated_visits', 1)
+            ->assertJsonPath('meta.conflicting_visits', 2);
+
+        $this->assertSame($this->laserDevice->id, $current->refresh()->device_id);
+        $this->assertSame('2027-01-15 09:00:00', $current->starts_at->format('Y-m-d H:i:s'));
+        $this->assertNull($finished->refresh()->device_id);
+        $this->assertNull($canceled->refresh()->device_id);
+        $this->assertSame($this->endospheresDevice->id, $other->refresh()->device_id);
+
+        // The calendar shows the reserved device and marks both sides, also with only one master selected.
+        $url = "/api/admin/calendar?date=2027-01-15&master_id={$this->masterOne->id}";
+        $events = collect($this->getJson($url)->assertOk()->json('events'))->keyBy('id');
+        $this->assertSame('Laser', $events[$current->id]['device_name']);
+        $this->assertTrue($events[$current->id]['has_conflict']);
+        $this->assertFalse($events[$finished->id]['has_conflict']);
+        $this->assertFalse($events->has($laserVisit->id));
+
+        // A canceled visit gets the device when it is booked again.
+        $this->change($canceled->id, $service, $this->masterOne, '2027-01-15T13:00:00+01:00')
+            ->assertOk()
+            ->assertJsonPath('data.device_id', $this->laserDevice->id);
+    }
+
+    public function test_required_device_is_changed_only_by_its_own_endpoint(): void
+    {
+        $this->requireDevice($this->brows, $this->laserDevice->id)
+            ->assertOk()
+            ->assertJsonPath('data.required_device_id', $this->laserDevice->id)
+            ->assertJsonPath('data.duration_minutes', 45);
 
         $services = collect($this->getJson('/api/admin/meta')->assertOk()->json('services'));
         $this->assertSame($this->laserDevice->id, $services->firstWhere('id', $this->brows->id)['required_device_id']);
 
-        $this->putJson($url, [...$payload, 'required_device_id' => null])
+        // A full save from a stale form does not undo the assignment.
+        $stale = [
+            'name' => 'Brows', 'code' => 'brows', 'duration_minutes' => 45, 'base_price' => 0, 'required_device_id' => null,
+        ];
+        $this->putJson("/api/admin/services/{$this->brows->id}", $stale)
             ->assertOk()
-            ->assertJsonPath('data.required_device_id', null);
+            ->assertJsonPath('data.name', 'Brows')
+            ->assertJsonPath('data.required_device_id', $this->laserDevice->id);
+
+        $this->endospheresDevice->delete();
+        foreach ([999999, $this->endospheresDevice->id] as $deviceId) {
+            $this->requireDevice($this->brows, $deviceId)
+                ->assertUnprocessable()
+                ->assertJsonPath('errors.required_device_id.0', 'Выбранный аппарат не найден или удалён.');
+        }
+        $this->patchJson("/api/admin/services/{$this->brows->id}/required-device", [])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('required_device_id');
+        $this->assertSame($this->laserDevice->id, $this->brows->refresh()->required_device_id);
+
+        $this->requireDevice($this->brows, null)->assertOk()->assertJsonPath('data.required_device_id', null);
+    }
+
+    public function test_a_deleted_optional_device_cannot_be_booked(): void
+    {
+        $startsAt = '2027-01-15T10:00:00+01:00';
+        $id = $this->book($this->brows, $this->masterOne, $startsAt, ['device_id' => $this->laserDevice->id])
+            ->assertOk()
+            ->json('data.id');
+        $this->laserDevice->delete();
+        $deleted = ['device_id' => $this->laserDevice->id];
+
+        $this->book($this->brows, $this->masterTwo, $startsAt, $deleted)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('device_id');
+        // An existing visit can still get a note, but has to leave the device to be moved.
+        $this->change($id, $this->brows, $this->masterOne, $startsAt, [...$deleted, 'master_comment' => 'Note'])->assertOk();
+        $this->change($id, $this->brows, $this->masterOne, '2027-01-15T12:00:00+01:00', $deleted)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('device_id');
+        $this->change($id, $this->brows, $this->masterOne, '2027-01-15T12:00:00+01:00', ['device_id' => null])->assertOk();
     }
 
     public function test_a_device_required_by_a_service_cannot_be_deleted(): void
@@ -315,9 +467,110 @@ class AdminCalendarResourcesTest extends TestCase
     public function test_demo_seeder_refuses_production(): void
     {
         $this->app['env'] = 'production';
-        $this->expectException(RuntimeException::class);
 
-        (new CalendarResourcesDemoSeeder)->run($this->app->make(VisitService::class));
+        $this->assertSeederRefuses();
+    }
+
+    public function test_demo_seeder_changes_nothing_on_a_collision(): void
+    {
+        $service = $this->service('test-brows', 30);
+        $this->assertSeederRefuses();
+
+        // Neither revives a deleted record nor works around it.
+        $service->delete();
+        $this->assertSeederRefuses();
+        $this->assertSoftDeleted($service);
+        $service->forceDelete();
+
+        $this->client->update(['phone' => '+421000000003']);
+        $this->assertSeederRefuses();
+        $this->assertSame('Synthetic Client', $this->client->refresh()->full_name);
+    }
+
+    public function test_demo_seeder_accepts_only_disposable_databases(): void
+    {
+        $directory = storage_path('framework/testing');
+        $name = 'guard-'.uniqid();
+        $files = [
+            'allowed' => "{$directory}/disposable-{$name}.sqlite",
+            'other name' => "{$directory}/{$name}.sqlite",
+            'other place' => sys_get_temp_dir()."/disposable-{$name}.sqlite",
+        ];
+        $refused = [];
+
+        try {
+            foreach ($files as $label => $file) {
+                touch($file);
+                config(['database.connections.demo_guard' => ['driver' => 'sqlite', 'database' => $file, 'prefix' => '']]);
+                DB::purge('demo_guard');
+
+                try {
+                    CalendarResourcesDemoSeeder::ensureDisposable(DB::connection('demo_guard'));
+                } catch (RuntimeException) {
+                    $refused[] = $label;
+                }
+            }
+        } finally {
+            DB::purge('demo_guard');
+            array_map(unlink(...), array_filter($files, is_file(...)));
+        }
+
+        $this->assertSame(['other name', 'other place'], $refused);
+
+        // Refused by the driver alone, without connecting.
+        config(['database.connections.demo_guard' => ['driver' => 'mysql', 'host' => 'invalid.test', 'database' => 'x', 'prefix' => '']]);
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('a mysql connection');
+        CalendarResourcesDemoSeeder::ensureDisposable(DB::connection('demo_guard'));
+    }
+
+    private function assertSeederRefuses(): void
+    {
+        $counts = static fn (): array => array_map(
+            static fn (string $table): int => DB::table($table)->count(),
+            ['users', 'clients', 'devices', 'services', 'visits']
+        );
+        $before = $counts();
+
+        try {
+            (new CalendarResourcesDemoSeeder)->run($this->app->make(VisitService::class));
+            $this->fail('The demo seeder must refuse.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('Nothing was changed.', $exception->getMessage());
+        }
+
+        $this->assertSame($before, $counts());
+    }
+
+    private function requireDevice(Service $service, ?int $deviceId): TestResponse
+    {
+        return $this->patchJson("/api/admin/services/{$service->id}/required-device", ['required_device_id' => $deviceId]);
+    }
+
+    /**
+     * Stored past the checks, like visits made before them. Time in UTC.
+     */
+    private function storedVisit(
+        Service $service,
+        ?User $master,
+        string $startsAt,
+        ?Device $device = null,
+        VisitStatus $status = VisitStatus::SCHEDULED
+    ): Visit {
+        return Visit::query()->create([
+            ...$this->payload($service, $master, $startsAt),
+            'duration_minutes' => $service->duration_minutes,
+            'device_id' => $device?->id,
+            'visit_status' => $status,
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $extra
+     */
+    private function change(int $id, Service $service, ?User $master, string $startsAt, array $extra = []): TestResponse
+    {
+        return $this->putJson("/api/admin/visits/{$id}", $this->payload($service, $master, $startsAt, $extra));
     }
 
     private function service(string $code, int $minutes, ?Device $device = null): Service

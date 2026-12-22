@@ -97,6 +97,7 @@ class AdminDemoSeeder extends Seeder
             ['client_id' => $clients[0]->id, 'starts_at' => CarbonImmutable::now('UTC')->subDays(2)],
             [
                 'service_id' => $services[0]->id,
+                'duration_minutes' => $services[0]->bookingMinutes(),
                 'device_id' => $devices[0]->id,
                 'master_id' => $admin->id,
                 'client_package_id' => $package->id,
@@ -123,6 +124,7 @@ class AdminDemoSeeder extends Seeder
             ['client_id' => $clients[1]->id, 'starts_at' => CarbonImmutable::now('UTC')->subDay()],
             [
                 'service_id' => $services[1]->id,
+                'duration_minutes' => $services[1]->bookingMinutes(),
                 'device_id' => $devices[1]->id,
                 'master_id' => $admin->id,
                 'zone' => 'Face',

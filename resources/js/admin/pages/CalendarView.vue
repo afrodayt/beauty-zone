@@ -117,6 +117,7 @@
                 <td>
                   <span class="badge me-2" :style="{ backgroundColor: event.color }">&nbsp;</span>
                   {{ event.title }}
+                  <span v-if="event.has_conflict" class="badge text-bg-danger ms-2">Пересечение</span>
                 </td>
                 <td>{{ event.master_name || "-" }}</td>
                 <td>{{ event.device_name || "-" }}</td>

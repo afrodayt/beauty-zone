@@ -21,6 +21,9 @@ class ServiceUpdateRequest extends ServiceStoreRequest
             Rule::unique('services', 'code')->ignore($serviceId),
         ];
 
+        // Changed only by PATCH services/{service}/required-device: a full save of a stale form must not undo it.
+        unset($rules['required_device_id']);
+
         return $rules;
     }
 }

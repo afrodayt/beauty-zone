@@ -16,8 +16,7 @@ class CalendarController extends Controller
     public function __construct(
         private readonly CalendarService $calendarService,
         private readonly VisitService $visitService
-    ) {
-    }
+    ) {}
 
     public function index(Request $request): JsonResponse
     {

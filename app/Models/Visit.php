@@ -22,6 +22,7 @@ class Visit extends Model
     protected $fillable = [
         'client_id',
         'service_id',
+        'duration_minutes',
         'device_id',
         'master_id',
         'client_package_id',
@@ -40,6 +41,7 @@ class Visit extends Model
     protected function casts(): array
     {
         return [
+            'duration_minutes' => 'int',
             'starts_at' => 'datetime',
             'price' => 'decimal:2',
             'payment_method' => PaymentMethod::class,
@@ -49,12 +51,11 @@ class Visit extends Model
     }
 
     /**
-     * End of the visit (not included in it), from the duration of its service.
+     * End of the visit (not included in it), from the duration it was booked with.
      */
     public function endsAt(): CarbonImmutable
     {
-        return $this->starts_at->toImmutable()
-            ->addMinutes($this->service?->duration_minutes ?: Service::DEFAULT_DURATION_MINUTES);
+        return $this->starts_at->toImmutable()->addMinutes($this->duration_minutes);
     }
 
     public function client(): BelongsTo

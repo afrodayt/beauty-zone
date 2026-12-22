@@ -19,6 +19,11 @@ enum VisitStatus: string
         return [self::SCHEDULED, self::ARRIVED];
     }
 
+    public function occupiesTime(): bool
+    {
+        return in_array($this, self::occupying(), true);
+    }
+
     /**
      * @return list<string>
      */

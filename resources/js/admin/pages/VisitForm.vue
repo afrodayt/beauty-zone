@@ -42,13 +42,16 @@
             </div>
             <div class="col-md-4">
               <label class="form-label">Оборудование</label>
-              <select v-model.number="form.device_id" class="form-select" :disabled="Boolean(requiredDeviceId)">
+              <select v-model.number="form.device_id" class="form-select" :disabled="deviceLocked">
                 <option value="">Без оборудования</option>
-                <option v-for="device in meta.devices" :key="device.id" :value="device.id">
+                <option v-for="device in deviceOptions" :key="device.id" :value="device.id">
                   {{ device.name }}
                 </option>
               </select>
-              <div v-if="requiredDeviceId" class="form-text">Аппарат закреплён за услугой.</div>
+              <div v-if="deviceLocked" class="form-text">Аппарат закреплён за услугой.</div>
+              <div v-else-if="requiredDeviceId" class="form-text">
+                Визит записан на другой аппарат. Он сохранится, пока вы не выберете закреплённый.
+              </div>
             </div>
             <div class="col-md-4">
               <label class="form-label">Зона</label>
@@ -111,7 +114,8 @@
           <ul class="mb-0">
             <li>Время визита указывается по Братиславе, даже если на устройстве другой часовой пояс.</li>
             <li>Один мастер и один аппарат не могут быть заняты двумя визитами одновременно.</li>
-            <li>Длительность визита берётся из услуги; визиты встык разрешены.</li>
+            <li>Длительность берётся из услуги при записи и меняется только при смене услуги.</li>
+            <li>Визиты встык разрешены.</li>
             <li>Отменённые визиты и неявки время не занимают.</li>
             <li>Если включено списание пакета, списывается одна процедура.</li>
             <li>Суммы хранятся как DECIMAL(10,2) в EUR.</li>
@@ -123,7 +127,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, watch } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
@@ -172,26 +176,57 @@ const selectedClient = computed(
 );
 const selectedClientPhoneLink = computed(() => phoneToTelHref(selectedClient.value?.phone));
 
-const requiredDeviceId = computed(
-  () => meta.services.find((service) => service.id === form.service_id)?.required_device_id || null
+// The visit as it was opened for editing.
+const savedVisit = ref(null);
+
+function requiredDeviceOf(serviceId) {
+  return meta.services.find((service) => service.id === serviceId)?.required_device_id || null;
+}
+
+const requiredDeviceId = computed(() => requiredDeviceOf(form.service_id));
+
+// The device the visit was booked with; it stays the visit's own until the service is changed.
+const savedDeviceId = computed(() =>
+  savedVisit.value?.service_id === form.service_id ? savedVisit.value.device_id : null
 );
 
-// Mirrors the server, which assigns the configured device by itself. A device that came from the previous
-// service is cleared, so that e.g. brows picked after laser do not keep the laser busy.
-watch(requiredDeviceId, (next, previous) => {
-  if (next) {
-    form.device_id = next;
-  } else if (form.device_id === previous) {
-    form.device_id = "";
+const deviceLocked = computed(
+  () => Boolean(requiredDeviceId.value) && (!savedDeviceId.value || savedDeviceId.value === requiredDeviceId.value)
+);
+
+const deviceOptions = computed(() => {
+  const options = requiredDeviceId.value
+    ? meta.devices.filter((device) => [requiredDeviceId.value, savedDeviceId.value].includes(device.id))
+    : [...meta.devices];
+
+  if (savedDeviceId.value && !options.some((device) => device.id === savedDeviceId.value)) {
+    options.push({ id: savedDeviceId.value, name: "Удалённый аппарат" });
   }
+
+  return options;
 });
 
-let loadedStartsAt = null;
+// Mirrors the server: another service brings its required device, going back restores the visit's own one. The
+// device of the previous mapped service is cleared, so that brows picked after laser do not keep the laser busy.
+watch(
+  () => form.service_id,
+  (next, previous) => {
+    if (savedVisit.value?.service_id === next) {
+      form.device_id = savedVisit.value.device_id || "";
+    } else if (requiredDeviceOf(next)) {
+      form.device_id = requiredDeviceOf(next);
+    } else if (requiredDeviceOf(previous)) {
+      form.device_id = "";
+    }
+  }
+);
 
 function startsAtUtc() {
+  const savedStartsAt = savedVisit.value?.starts_at;
+
   // An untouched time is sent back as it was: in the hour repeated in autumn the input alone is ambiguous.
-  if (loadedStartsAt && toSalonInput(loadedStartsAt) === form.starts_at) {
-    return loadedStartsAt;
+  if (savedStartsAt && toSalonInput(savedStartsAt) === form.starts_at) {
+    return savedStartsAt;
   }
 
   return salonInputToUtcIso(form.starts_at);
@@ -216,7 +251,7 @@ async function loadVisit() {
   }
 
   const { data: visit } = await api.get(`/visits/${route.params.id}`);
-  loadedStartsAt = visit.starts_at;
+  savedVisit.value = visit;
   Object.assign(form, {
     client_id: visit.client_id,
     service_id: visit.service_id,

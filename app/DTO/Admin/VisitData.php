@@ -21,8 +21,9 @@ readonly class VisitData
         public VisitStatus $visitStatus,
         public ?string $masterComment,
         public bool $deductFromPackage,
-    ) {
-    }
+        /** False when the request does not mention the device at all: an update then keeps the current one. */
+        public bool $deviceGiven,
+    ) {}
 
     /**
      * @param  array<string, mixed>  $data
@@ -42,6 +43,7 @@ readonly class VisitData
             visitStatus: VisitStatus::from((string) $data['visit_status']),
             masterComment: isset($data['master_comment']) ? (string) $data['master_comment'] : null,
             deductFromPackage: (bool) ($data['deduct_from_package'] ?? false),
+            deviceGiven: array_key_exists('device_id', $data),
         );
     }
 }

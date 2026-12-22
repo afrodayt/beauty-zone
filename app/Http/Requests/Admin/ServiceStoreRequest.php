@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Admin;
 
+use App\Models\Service;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -26,7 +27,7 @@ class ServiceStoreRequest extends FormRequest
                 Rule::unique('services', 'code'),
             ],
             'color' => ['nullable', 'string', 'max:20'],
-            'duration_minutes' => ['required', 'integer', 'min:5', 'max:600'],
+            'duration_minutes' => ['required', 'integer', 'min:5', 'max:'.Service::MAX_DURATION_MINUTES],
             'base_price' => ['required', 'numeric', 'min:0', 'max:99999999.99'],
             'is_active' => ['nullable', 'boolean'],
             'required_device_id' => ['nullable', 'integer', Rule::exists('devices', 'id')->whereNull('deleted_at')],

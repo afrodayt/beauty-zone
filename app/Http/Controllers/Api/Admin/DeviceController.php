@@ -7,14 +7,15 @@ use App\Http\Requests\Admin\DeviceStoreRequest;
 use App\Http\Requests\Admin\DeviceUpdateRequest;
 use App\Http\Resources\Admin\DeviceResource;
 use App\Models\Device;
-use App\Models\Service;
+use App\Services\Admin\RequiredDeviceService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
-use Illuminate\Validation\ValidationException;
 
 class DeviceController extends Controller
 {
+    public function __construct(private readonly RequiredDeviceService $requiredDevices) {}
+
     public function index(Request $request): AnonymousResourceCollection
     {
         $devices = Device::query()
@@ -46,15 +47,7 @@ class DeviceController extends Controller
 
     public function destroy(Device $device): JsonResponse
     {
-        $service = Service::query()->where('required_device_id', $device->id)->first();
-
-        if ($service !== null) {
-            throw ValidationException::withMessages([
-                'device' => ["Аппарат закреплён за услугой «{$service->name}». Сначала измените закрепление."],
-            ]);
-        }
-
-        $device->delete();
+        $this->requiredDevices->deleteDevice($device);
 
         return response()->json(['message' => 'Device deleted']);
     }

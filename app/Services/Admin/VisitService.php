@@ -12,6 +12,8 @@ use App\Models\PackageRedemption;
 use App\Models\Service;
 use App\Models\User;
 use App\Models\Visit;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -22,11 +24,24 @@ class VisitService
 
     private const LOADED_RELATIONS = ['client', 'service', 'device', 'master', 'clientPackage', 'packageRedemption'];
 
+    /**
+     * A new visit takes the duration and the required device from its service and keeps them from then on.
+     */
     public function create(VisitData $data): Visit
     {
         return DB::transaction(function () use ($data): Visit {
-            $deviceId = $this->reserveResources($data);
-            $visit = Visit::query()->create($this->attributes($data, $deviceId));
+            $service = $this->lockService($data->serviceId);
+            $deviceId = $service->required_device_id ?? $data->deviceId;
+            $devices = $this->lockMasterAndDevices($data->masterId, [$deviceId]);
+            $minutes = $service->bookingMinutes();
+
+            $this->ensureDeviceNotDeleted($devices, $deviceId);
+
+            if ($data->visitStatus->occupiesTime()) {
+                $this->ensureNoConflict($data, $devices->get($deviceId), $minutes);
+            }
+
+            $visit = Visit::query()->create($this->attributes($data, $deviceId, $minutes));
 
             $this->syncPackageRedemption($visit, $data);
             $this->syncClientLastVisit($visit);
@@ -35,12 +50,56 @@ class VisitService
         }, self::TRANSACTION_ATTEMPTS);
     }
 
+    /**
+     * - Duration: kept, unless the service changes; then it is taken from the new service.
+     * - Device: see deviceAfterUpdate().
+     * - Free time is checked when the service, start, master or device changes, or when a canceled or missed
+     *   visit becomes active again. Other edits (notes, price, SCHEDULED/ARRIVED, cancellation) are always
+     *   possible, also for visits that already overlap.
+     */
     public function update(Visit $visit, VisitData $data): Visit
     {
         return DB::transaction(function () use ($visit, $data): Visit {
+            $service = $this->lockService($data->serviceId);
+            $devices = $this->lockMasterAndDevices(
+                $data->masterId,
+                [$visit->device_id, $data->deviceId, $service->required_device_id]
+            );
+            // Locked after the resources, in the same order as everywhere, and read again: $visit may be stale.
             $visit = Visit::query()->lockForUpdate()->findOrFail($visit->id);
-            $deviceId = $this->reserveResources($data, $visit->id);
-            $visit->fill($this->attributes($data, $deviceId))->save();
+
+            $serviceChanged = $visit->service_id !== $service->id;
+            $deviceId = $this->deviceAfterUpdate($visit, $data, $service);
+            $minutes = $serviceChanged ? $service->bookingMinutes() : $visit->duration_minutes;
+
+            $mustBeFree = $data->visitStatus->occupiesTime() && (
+                $serviceChanged
+                || ! $visit->visit_status->occupiesTime()
+                || $visit->master_id !== $data->masterId
+                || $visit->device_id !== $deviceId
+                || ! $visit->starts_at->equalTo($data->startsAtUtc)
+            );
+
+            if ($mustBeFree) {
+                // A visit saved before its service got a required device takes one as soon as it is rebooked.
+                $deviceId ??= $service->required_device_id;
+            }
+
+            if ($deviceId !== null && ! $devices->has($deviceId)) {
+                throw ValidationException::withMessages([
+                    'device_id' => ['Визит только что изменил другой пользователь. Откройте его заново.'],
+                ]);
+            }
+
+            if ($mustBeFree || $visit->device_id !== $deviceId) {
+                $this->ensureDeviceNotDeleted($devices, $deviceId);
+            }
+
+            if ($mustBeFree) {
+                $this->ensureNoConflict($data, $devices->get($deviceId), $minutes, $visit->id);
+            }
+
+            $visit->fill($this->attributes($data, $deviceId, $minutes))->save();
 
             $this->syncPackageRedemption($visit, $data);
             $this->syncClientLastVisit($visit);
@@ -52,20 +111,22 @@ class VisitService
     public function delete(Visit $visit): void
     {
         DB::transaction(function () use ($visit): void {
+            $visit = Visit::query()->lockForUpdate()->findOrFail($visit->id);
             $this->revertRedemptionIfExists($visit);
             $visit->delete();
             $this->refreshClientLastVisit($visit->client_id);
-        });
+        }, self::TRANSACTION_ATTEMPTS);
     }
 
     /**
      * @return array<string, mixed>
      */
-    private function attributes(VisitData $data, ?int $deviceId): array
+    private function attributes(VisitData $data, ?int $deviceId, int $minutes): array
     {
         return [
             'client_id' => $data->clientId,
             'service_id' => $data->serviceId,
+            'duration_minutes' => $minutes,
             'device_id' => $deviceId,
             'master_id' => $data->masterId,
             'client_package_id' => $data->clientPackageId,
@@ -80,73 +141,116 @@ class VisitService
     }
 
     /**
-     * Locks the master and the device of the visit, checks that both are free and returns the device
-     * to store: the one configured for the service, whatever the request says, or the requested one.
-     *
-     * The locks (always service, master, device) are held until the transaction ends, so bookings that
-     * share a master or a device run one after another. They must come before any plain SELECT: under
-     * REPEATABLE READ (MySQL) the first one fixes the snapshot, and a snapshot taken before the locks
-     * would miss a visit committed while this transaction was waiting.
+     * Shared: a booking only needs the service not to change under it.
      */
-    private function reserveResources(VisitData $data, ?int $ignoreVisitId = null): ?int
+    private function lockService(int $serviceId): Service
     {
-        // Shared: bookings only need the mapping and the duration not to change under them.
-        $service = Service::withTrashed()->sharedLock()->findOrFail($data->serviceId);
-        $deviceId = $service->required_device_id ?? $data->deviceId;
+        return Service::withTrashed()->sharedLock()->findOrFail($serviceId);
+    }
 
-        if ($data->masterId !== null) {
-            User::query()->whereKey($data->masterId)->lockForUpdate()->first(['id']);
+    /**
+     * Held until the transaction ends, so bookings that share a master or a device run one after another.
+     * The lock order is the same everywhere: service, master, devices by id, visit.
+     *
+     * @param  list<int|null>  $deviceIds
+     * @return Collection<int, Device> by id, deleted ones included
+     */
+    private function lockMasterAndDevices(?int $masterId, array $deviceIds): Collection
+    {
+        if ($masterId !== null) {
+            User::query()->whereKey($masterId)->lockForUpdate()->first(['id']);
         }
 
-        $device = $deviceId === null ? null : Device::withTrashed()->lockForUpdate()->find($deviceId);
+        return Device::withTrashed()
+            ->whereKey(array_values(array_unique(array_filter($deviceIds))))
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get()
+            ->keyBy('id');
+    }
 
-        if (! in_array($data->visitStatus, VisitStatus::occupying(), true)) {
-            return $deviceId;
+    /**
+     * The device a visit holds is never replaced on its own, even if the service now requires another one.
+     * It changes with the service, or when the request names another allowed device: the required one, or
+     * any device (or none) if the service requires none. A wrong device for a mapped service is ignored.
+     */
+    private function deviceAfterUpdate(Visit $visit, VisitData $data, Service $service): ?int
+    {
+        $required = $service->required_device_id;
+
+        if ($visit->service_id !== $service->id) {
+            return $required ?? $data->deviceId;
         }
 
-        if ($service->required_device_id !== null && ($device === null || $device->trashed())) {
+        if ($data->deviceGiven && ($required === null || $data->deviceId === $required)) {
+            return $data->deviceId;
+        }
+
+        return $visit->device_id;
+    }
+
+    /**
+     * @param  Collection<int, Device>  $devices
+     */
+    private function ensureDeviceNotDeleted(Collection $devices, ?int $deviceId): void
+    {
+        if ($deviceId === null) {
+            return;
+        }
+
+        $device = $devices->get($deviceId);
+
+        if ($device === null || $device->trashed()) {
             throw ValidationException::withMessages([
-                'device_id' => ['Аппарат, закреплённый за услугой, удалён. Закрепите за услугой другой аппарат.'],
+                'device_id' => ['Аппарат удалён. Выберите другой или измените аппарат, закреплённый за услугой.'],
             ]);
         }
-
-        $this->ensureNoConflict($data, $service, $device, $ignoreVisitId);
-
-        return $deviceId;
     }
 
     /**
      * Visits occupy [start, end): one may begin exactly when another ends.
      */
-    private function ensureNoConflict(VisitData $data, Service $service, ?Device $device, ?int $ignoreVisitId): void
+    private function ensureNoConflict(VisitData $data, ?Device $device, int $minutes, ?int $ignoreVisitId = null): void
     {
-        if ($data->masterId === null && $device === null) {
-            return;
+        if ($data->masterId !== null) {
+            $busy = $this->firstOverlapping('master_id', $data->masterId, $data->startsAtUtc, $minutes, $ignoreVisitId);
+
+            if ($busy !== null) {
+                $this->failBusy('Мастер уже занят', $busy);
+            }
         }
 
-        $startsAt = $data->startsAtUtc;
-        $endsAt = $startsAt->addMinutes($service->duration_minutes ?: Service::DEFAULT_DURATION_MINUTES);
+        if ($device !== null) {
+            $busy = $this->firstOverlapping('device_id', $device->id, $data->startsAtUtc, $minutes, $ignoreVisitId);
 
-        $overlapping = Visit::query()
-            ->with(['service' => static fn ($query) => $query->withTrashed()])
+            if ($busy !== null) {
+                $this->failBusy("Аппарат «{$device->name}» уже занят", $busy);
+            }
+        }
+    }
+
+    /**
+     * A locking read: under REPEATABLE READ (MySQL) it sees the latest committed visits even if the caller's
+     * transaction took its snapshot earlier. One resource and a bounded time range per query, so that the
+     * (master_id, starts_at) and (device_id, starts_at) indexes keep the locked range small.
+     */
+    private function firstOverlapping(
+        string $column,
+        int $id,
+        CarbonImmutable $startsAt,
+        int $minutes,
+        ?int $ignoreVisitId
+    ): ?Visit {
+        return Visit::query()
+            ->where($column, $id)
+            ->where('starts_at', '>', $startsAt->subMinutes(Service::MAX_DURATION_MINUTES))
+            ->where('starts_at', '<', $startsAt->addMinutes($minutes))
             ->whereIn('visit_status', VisitStatus::occupying())
-            ->where('starts_at', '<', $endsAt)
-            ->where('starts_at', '>', $startsAt->subMinutes(Service::longestDurationMinutes()))
             ->when($ignoreVisitId !== null, static fn ($query) => $query->whereKeyNot($ignoreVisitId))
             ->orderBy('starts_at')
+            ->lockForUpdate()
             ->get()
-            ->filter(static fn (Visit $visit): bool => $visit->endsAt()->gt($startsAt));
-
-        foreach ($overlapping as $visit) {
-            if ($data->masterId !== null && $visit->master_id === $data->masterId) {
-                $this->failBusy('Мастер уже занят', $visit);
-            }
-
-            // A visit saved before its service got a required device has none stored, but still uses it.
-            if ($device !== null && ($visit->device_id ?? $visit->service?->required_device_id) === $device->id) {
-                $this->failBusy("Аппарат «{$device->name}» уже занят", $visit);
-            }
-        }
+            ->first(static fn (Visit $visit): bool => $visit->endsAt()->gt($startsAt));
     }
 
     private function failBusy(string $reason, Visit $visit): never
@@ -255,6 +359,7 @@ class VisitService
     {
         if ($visit->visit_status === VisitStatus::ARRIVED) {
             Client::query()->whereKey($visit->client_id)->update(['last_visit_at' => $visit->starts_at]);
+
             return;
         }
 

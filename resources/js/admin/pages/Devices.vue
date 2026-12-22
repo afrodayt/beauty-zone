@@ -63,7 +63,8 @@
         <div class="card-header fw-semibold">Обязательный аппарат для услуги</div>
         <div class="card-body small text-secondary">
           Закреплённый аппарат назначается визиту автоматически, и два визита на нём не могут пересекаться по времени.
-          Для услуг без аппарата оставьте «Не требуется».
+          Для услуг без аппарата оставьте «Не требуется». При закреплении аппарат получат и незавершённые визиты этой
+          услуги, у которых аппарата нет; время визитов и уже назначенные аппараты не меняются.
         </div>
         <div class="table-responsive">
           <table class="table align-middle mb-0">
@@ -80,12 +81,12 @@
                 <td>{{ service.duration_minutes }}</td>
                 <td>
                   <select
-                    v-model="service.required_device_id"
+                    :value="service.required_device_id ?? ''"
                     class="form-select form-select-sm"
                     :aria-label="`Аппарат для услуги ${service.name}`"
                     :disabled="savingServiceId !== null"
-                    @change="saveRequiredDevice(service)">
-                    <option :value="null">Не требуется</option>
+                    @change="saveRequiredDevice(service, $event.target.value)">
+                    <option value="">Не требуется</option>
                     <option v-for="item in devices" :key="item.id" :value="item.id">{{ item.name }}</option>
                   </select>
                 </td>
@@ -140,14 +141,30 @@ async function loadServices() {
   services.value = payload.data || [];
 }
 
-async function saveRequiredDevice(service) {
+// The list always shows what is saved: the row changes only from the server's answer, so after an error the
+// select goes back to the previous device, and nothing has to be reloaded before the page is usable again.
+async function saveRequiredDevice(service, value) {
   savingServiceId.value = service.id;
   try {
-    await api.put(`/services/${service.id}`, service);
+    const { data, meta } = await api.patch(`/services/${service.id}/required-device`, {
+      required_device_id: value === "" ? null : Number(value),
+    });
+    service.required_device_id = data.required_device_id;
     pushFlash("Аппарат для услуги сохранён");
+
+    if (meta.allocated_visits) {
+      pushFlash(`Аппарат назначен визитам без аппарата: ${meta.allocated_visits}`, "info", 10000);
+    }
+    if (meta.conflicting_visits) {
+      pushFlash(
+        `На этом аппарате пересекаются визиты: ${meta.conflicting_visits}. Они отмечены в календаре.`,
+        "warning",
+        0
+      );
+    }
+  } catch {
+    // The API client has already shown the error.
   } finally {
-    // Also after an error: the list must show what is really saved.
-    await loadServices();
     savingServiceId.value = null;
   }
 }

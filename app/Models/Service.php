@@ -16,6 +16,9 @@ class Service extends Model
     /** Used when a service has no usable duration. */
     public const DEFAULT_DURATION_MINUTES = 60;
 
+    /** The longest allowed service: overlap queries look back only this far. */
+    public const MAX_DURATION_MINUTES = 600;
+
     /**
      * @var list<string>
      */
@@ -43,11 +46,11 @@ class Service extends Model
     }
 
     /**
-     * How far back to look for visits that may still be going on.
+     * Duration a visit booked now gets.
      */
-    public static function longestDurationMinutes(): int
+    public function bookingMinutes(): int
     {
-        return max(self::DEFAULT_DURATION_MINUTES, (int) self::withTrashed()->max('duration_minutes'));
+        return $this->duration_minutes ?: self::DEFAULT_DURATION_MINUTES;
     }
 
     /**
