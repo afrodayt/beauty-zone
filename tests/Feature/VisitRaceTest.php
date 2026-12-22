@@ -1,0 +1,221 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\DTO\Admin\VisitData;
+use App\Enums\UserRole;
+use App\Models\Client;
+use App\Models\Device;
+use App\Models\Service;
+use App\Models\User;
+use App\Models\Visit;
+use App\Services\Admin\VisitService;
+use Illuminate\Database\DeadlockException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
+use RuntimeException;
+use Symfony\Component\Process\Process;
+use Tests\Support\RaceDatabase;
+use Tests\TestCase;
+
+/**
+ * Two real connections book the same laser at the same time. Skipped unless a disposable local MariaDB or MySQL
+ * is given; the database must be empty and is emptied again after every test:
+ *
+ *   BZ_RACE_PORT=<port> BZ_RACE_DATABASE=bz_race_<name> BZ_RACE_USERNAME=<user> BZ_RACE_PASSWORD=<password> \
+ *     php vendor/bin/phpunit --filter VisitRaceTest
+ *
+ * Optional: BZ_RACE_HOST (127.0.0.1), BZ_RACE_DRIVER (mariadb or mysql).
+ */
+class VisitRaceTest extends TestCase
+{
+    private const STARTS_AT = '2027-01-15T09:00:00Z';
+
+    private bool $ownsDatabase = false;
+
+    private ?Process $worker = null;
+
+    private Service $laser;
+
+    /** @var array<string, mixed> */
+    private array $workerVisit;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        if (! RaceDatabase::isConfigured()) {
+            $this->markTestSkipped('Needs a disposable MariaDB or MySQL database (BZ_RACE_*).');
+        }
+
+        RaceDatabase::connect();
+
+        if (DB::select('show tables') !== []) {
+            throw new RuntimeException('The race database is not empty. Drop and create it again; nothing was changed.');
+        }
+
+        $this->ownsDatabase = true;
+        $this->artisan('migrate', ['--force' => true])->assertSuccessful();
+
+        $device = Device::query()->create(['name' => 'Laser', 'cost' => 0]);
+        $this->laser = Service::query()->create([
+            'name' => 'Laser', 'code' => 'laser', 'duration_minutes' => 60, 'base_price' => 0, 'required_device_id' => $device->id,
+        ]);
+        // Committed before any test transaction starts: the worker must see its master and client.
+        $this->workerVisit = $this->visit();
+        $this->actingAs(User::factory()->create());
+    }
+
+    protected function tearDown(): void
+    {
+        $this->worker?->stop(0);
+
+        if ($this->ownsDatabase) {
+            // A new connection: the old one may still be inside a transaction.
+            DB::purge('race');
+            Schema::dropAllTables();
+            DB::purge('race');
+        }
+
+        parent::tearDown();
+    }
+
+    public function test_the_second_of_two_requests_gets_a_validation_error(): void
+    {
+        $visit = $this->visit();
+        $this->startWorker();
+
+        $this->postJson('/api/admin/visits', $visit)->assertUnprocessable()->assertJsonValidationErrors('starts_at');
+
+        $this->assertOnlyTheWorkerBooked();
+    }
+
+    public function test_moving_a_visit_to_a_time_being_booked_gets_a_validation_error(): void
+    {
+        $visit = $this->visit();
+        $id = $this->postJson('/api/admin/visits', [...$visit, 'starts_at' => '2027-01-15T15:00:00Z'])->assertOk()->json('data.id');
+        $this->startWorker();
+
+        $this->putJson("/api/admin/visits/{$id}", $visit)->assertUnprocessable()->assertJsonValidationErrors('starts_at');
+
+        $this->assertOnlyTheWorkerBooked();
+        $this->assertSame('15:00', Visit::query()->findOrFail($id)->starts_at->format('H:i'));
+    }
+
+    public function test_an_outer_transaction_with_an_older_snapshot_is_restarted(): void
+    {
+        $data = VisitData::fromArray($this->visit());
+        $runs = 0;
+        $error = null;
+
+        try {
+            DB::transaction(function () use ($data, &$runs): void {
+                $runs++;
+                $seen = Visit::query()->count();
+
+                if ($runs === 1) {
+                    $this->assertSame(0, $seen);
+                    $this->startWorker();
+                }
+
+                app(VisitService::class)->create($data);
+            }, 2);
+        } catch (ValidationException $exception) {
+            $error = $exception;
+        }
+
+        $this->assertNotNull($error, 'The visit must be refused as a conflict.');
+        $this->assertArrayHasKey('starts_at', $error->errors());
+        $this->assertSame($this->hasSnapshotIsolation() ? 2 : 1, $runs);
+        $this->assertOnlyTheWorkerBooked();
+    }
+
+    public function test_an_outer_transaction_that_cannot_restart_gets_the_original_error(): void
+    {
+        if (! $this->hasSnapshotIsolation()) {
+            $this->markTestSkipped('Needs MariaDB with innodb_snapshot_isolation=ON.');
+        }
+
+        $data = VisitData::fromArray($this->visit());
+        DB::beginTransaction();
+        Visit::query()->count();
+        $this->startWorker();
+
+        try {
+            app(VisitService::class)->create($data);
+            $this->fail('The stale snapshot must be refused.');
+        } catch (DeadlockException $exception) {
+            $this->assertSame(1020, (int) $exception->getPrevious()->errorInfo[1]);
+        }
+
+        DB::rollBack();
+        $this->assertSame(0, DB::transactionLevel());
+
+        // The same connection goes on working and now sees the other visit.
+        $this->assertOnlyTheWorkerBooked();
+        $this->expectException(ValidationException::class);
+        app(VisitService::class)->create($data);
+    }
+
+    private function hasSnapshotIsolation(): bool
+    {
+        $variable = DB::selectOne("show variables like 'innodb_snapshot_isolation'");
+
+        return $variable?->Value === 'ON';
+    }
+
+    /**
+     * A visit at the contested time with a master and a client of its own, so only the laser is shared.
+     *
+     * @return array<string, mixed>
+     */
+    private function visit(): array
+    {
+        return [
+            'client_id' => Client::query()->create(['full_name' => 'Synthetic', 'phone' => uniqid()])->id,
+            'service_id' => $this->laser->id,
+            'master_id' => User::factory()->create(['role' => UserRole::MASTER])->id,
+            'zone' => 'Race',
+            'starts_at' => self::STARTS_AT,
+            'price' => 0,
+            'payment_method' => 'CASH',
+            'visit_status' => 'SCHEDULED',
+        ];
+    }
+
+    /**
+     * Returns when the worker has booked the laser and holds its lock.
+     */
+    private function startWorker(): void
+    {
+        $connectionId = DB::selectOne('select connection_id() as id')->id;
+        $ini = php_ini_loaded_file();
+        $this->worker = new Process([
+            PHP_BINARY,
+            ...($ini === false ? [] : ['-c', $ini]),
+            base_path('tests/Support/race-worker.php'),
+            (string) $connectionId,
+            base64_encode(json_encode($this->workerVisit, JSON_THROW_ON_ERROR)),
+        ], base_path(), timeout: 60);
+        $this->worker->start();
+
+        if (! $this->worker->waitUntil(static fn (string $type, string $output): bool => str_contains($output, 'BOOKED'))) {
+            $this->fail('The worker did not book: '.$this->worker->getOutput().$this->worker->getErrorOutput());
+        }
+    }
+
+    private function assertOnlyTheWorkerBooked(): void
+    {
+        $this->worker->wait();
+        $this->assertSame(
+            "BOOKED\nWAITED\nCOMMITTED\n",
+            str_replace("\r", '', $this->worker->getOutput()),
+            $this->worker->getErrorOutput()
+        );
+        $this->assertSame(
+            [$this->workerVisit['master_id']],
+            Visit::query()->where('starts_at', '2027-01-15 09:00:00')->pluck('master_id')->all()
+        );
+    }
+}

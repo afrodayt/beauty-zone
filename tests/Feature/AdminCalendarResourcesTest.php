@@ -12,10 +12,13 @@ use App\Models\Service;
 use App\Models\User;
 use App\Models\Visit;
 use App\Services\Admin\VisitService;
+use Carbon\CarbonImmutable;
 use Database\Seeders\CalendarResourcesDemoSeeder;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
+use PDOException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\TestCase;
@@ -419,6 +422,45 @@ class AdminCalendarResourcesTest extends TestCase
         $this->assertCalendarPeriod('day', '2027-10-31', '2027-10-30T22:00:00+00:00', '2027-10-31T22:59:59+00:00');
         $this->assertCalendarPeriod('week', '2027-03-28', '2027-03-21T23:00:00+00:00', '2027-03-28T21:59:59+00:00');
         $this->assertCalendarPeriod('week', '2027-10-27', '2027-10-24T22:00:00+00:00', '2027-10-31T22:59:59+00:00');
+    }
+
+    /**
+     * @return array<string, array{string, string}> starts of the visit carried in and of its earlier neighbour
+     */
+    public static function carriedInOverlaps(): array
+    {
+        return [
+            '15:00-01:00 and 14:30-15:30' => ['2027-01-15T15:00:00+01:00', '2027-01-15T14:30:00+01:00'],
+            // The neighbour starts more than the longest duration before midnight.
+            '14:30-00:30 and 13:45-14:45' => ['2027-01-15T14:30:00+01:00', '2027-01-15T13:45:00+01:00'],
+        ];
+    }
+
+    #[DataProvider('carriedInOverlaps')]
+    public function test_calendar_marks_an_overlap_with_a_visit_carried_in(string $carriedInAt, string $neighbourAt): void
+    {
+        $long = $this->service('long', Service::MAX_DURATION_MINUTES);
+        $toUtc = static fn (string $time): string => (new CarbonImmutable($time))->utc()->format('Y-m-d H:i:s');
+        $carriedIn = $this->storedVisit($long, $this->masterOne, $toUtc($carriedInAt), $this->laserDevice);
+        $this->storedVisit($this->laser, $this->masterTwo, $toUtc($neighbourAt), $this->laserDevice);
+
+        // The neighbour itself ended the day before and is not shown.
+        $events = $this->getJson('/api/admin/calendar?date=2027-01-16')->assertOk()->json('events');
+        $this->assertSame([$carriedIn->id], array_column($events, 'id'));
+        $this->assertTrue($events[0]['has_conflict']);
+    }
+
+    public function test_a_lost_race_is_a_conflict_not_a_server_error(): void
+    {
+        $cause = new PDOException("Record has changed since last read in table 'visits'; try restarting transaction");
+        $cause->errorInfo = ['HY000', 1020, 'Record has changed since last read'];
+        $this->mock(VisitService::class)
+            ->shouldReceive('create')
+            ->andThrow(new DeadlockException($cause->getMessage(), 0, $cause));
+
+        $this->book($this->laser, $this->masterOne, '2027-01-15T10:00:00+01:00')
+            ->assertConflict()
+            ->assertJsonPath('code', 'concurrent_update');
     }
 
     public function test_calendar_week_includes_early_monday_and_late_sunday(): void

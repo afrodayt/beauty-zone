@@ -3,8 +3,10 @@
 namespace Tests\Feature;
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -93,6 +95,51 @@ class VisitDurationMigrationTest extends TestCase
 
         $this->migration()->up();
         $this->assertSame(90, DB::table('visits')->find($ids['going on'])->duration_minutes);
+    }
+
+    /**
+     * What a run that failed after some DDL statements leaves behind on MySQL and MariaDB.
+     *
+     * @return array<string, array{list<list<string>>}>
+     */
+    public static function partialRuns(): array
+    {
+        return [
+            'column only' => [[]],
+            'column and first index' => [[['master_id', 'starts_at']]],
+            'column and second index' => [[['device_id', 'starts_at']]],
+            'everything but the data' => [[['master_id', 'starts_at'], ['device_id', 'starts_at']]],
+        ];
+    }
+
+    /**
+     * @param  list<list<string>>  $indexes
+     */
+    #[DataProvider('partialRuns')]
+    public function test_it_finishes_a_run_that_stopped_half_way(array $indexes): void
+    {
+        $visit = $this->visit($this->service('laser', 90, $this->deviceId), '2027-01-16 10:00:00');
+        Schema::table('visits', function (Blueprint $table) use ($indexes): void {
+            $table->unsignedSmallInteger('duration_minutes')->default(60);
+            foreach ($indexes as $columns) {
+                $table->index($columns);
+            }
+        });
+
+        $this->migration()->up();
+
+        $this->assertTrue(Schema::hasIndex('visits', ['master_id', 'starts_at']));
+        $this->assertTrue(Schema::hasIndex('visits', ['device_id', 'starts_at']));
+        $this->assertSame(90, DB::table('visits')->find($visit)->duration_minutes);
+        $this->assertSame($this->deviceId, DB::table('visits')->find($visit)->device_id);
+
+        // The same for down().
+        Schema::table('visits', fn (Blueprint $table) => $table->dropIndex(['master_id', 'starts_at']));
+        $this->migration()->down();
+        $this->assertFalse(Schema::hasIndex('visits', ['device_id', 'starts_at']));
+        $this->assertFalse(Schema::hasColumn('visits', 'duration_minutes'));
+        $this->assertTrue(Schema::hasIndex('visits', ['master_id']));
+        $this->assertTrue(Schema::hasIndex('visits', ['device_id']));
     }
 
     public function test_it_stops_before_any_change_when_a_service_is_too_long(): void

@@ -19,7 +19,11 @@ use Illuminate\Validation\ValidationException;
 
 class VisitService
 {
-    /** A deadlock with another booking is retried; every attempt re-reads its data. */
+    /**
+     * A deadlock with another booking, or a snapshot it made stale, is retried; every attempt re-reads its data.
+     * Inside a caller's transaction there is no retry here: the database has rolled back all of it, so
+     * DeadlockException goes to the caller, who restarts the whole transaction (DB::transaction with attempts).
+     */
     private const TRANSACTION_ATTEMPTS = 3;
 
     private const LOADED_RELATIONS = ['client', 'service', 'device', 'master', 'clientPackage', 'packageRedemption'];
@@ -230,9 +234,10 @@ class VisitService
     }
 
     /**
-     * A locking read: under REPEATABLE READ (MySQL) it sees the latest committed visits even if the caller's
-     * transaction took its snapshot earlier. One resource and a bounded time range per query, so that the
-     * (master_id, starts_at) and (device_id, starts_at) indexes keep the locked range small.
+     * A locking read: under REPEATABLE READ it never misses a visit committed after the caller's transaction took
+     * its snapshot. MySQL returns that visit; MariaDB with innodb_snapshot_isolation fails with error 1020 and
+     * the transaction is restarted (App\Support\ConcurrencyErrorDetector). One resource and a bounded time range
+     * per query, so that the (master_id, starts_at) and (device_id, starts_at) indexes keep the locked range small.
      */
     private function firstOverlapping(
         string $column,

@@ -22,6 +22,9 @@ use Illuminate\Support\Facades\Schema;
  */
 return new class extends Migration
 {
+    /** The overlap check locks what it reads; these keep it to one master's or device's few hours. */
+    private const INDEXES = [['master_id', 'starts_at'], ['device_id', 'starts_at']];
+
     public function up(): void
     {
         // Checked before any change: overlap queries look back only this far.
@@ -35,33 +38,37 @@ return new class extends Migration
             ));
         }
 
-        // MySQL commits DDL at once, so a run that failed later may have left the column.
+        // MySQL and MariaDB commit every DDL statement at once, so a run that failed half-way leaves some of
+        // them done. Each one is a separate step that is skipped when it is already in place.
         if (! Schema::hasColumn('visits', 'duration_minutes')) {
             Schema::table('visits', function (Blueprint $table): void {
                 $table->unsignedSmallInteger('duration_minutes')->default(Service::DEFAULT_DURATION_MINUTES);
             });
         }
 
+        foreach (self::INDEXES as $columns) {
+            if (! Schema::hasIndex('visits', $columns)) {
+                Schema::table('visits', fn (Blueprint $table) => $table->index($columns));
+            }
+        }
+
+        // Last and all or nothing: a repeated run never overwrites durations that were already filled in.
         DB::transaction(function (): void {
             $this->backfill();
-        });
-
-        Schema::table('visits', function (Blueprint $table): void {
-            // The overlap check locks what it reads; these keep it to one master's or device's few hours.
-            $table->index(['master_id', 'starts_at']);
-            $table->index(['device_id', 'starts_at']);
         });
     }
 
     public function down(): void
     {
-        Schema::table('visits', function (Blueprint $table): void {
-            $table->dropIndex(['master_id', 'starts_at']);
-            $table->dropIndex(['device_id', 'starts_at']);
-        });
-        Schema::table('visits', function (Blueprint $table): void {
-            $table->dropColumn('duration_minutes');
-        });
+        foreach (self::INDEXES as $columns) {
+            if (Schema::hasIndex('visits', $columns)) {
+                Schema::table('visits', fn (Blueprint $table) => $table->dropIndex($columns));
+            }
+        }
+
+        if (Schema::hasColumn('visits', 'duration_minutes')) {
+            Schema::table('visits', fn (Blueprint $table) => $table->dropColumn('duration_minutes'));
+        }
     }
 
     private function backfill(): void

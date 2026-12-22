@@ -29,7 +29,8 @@ class CalendarService
             $toUtc = $point->endOfDay()->utc();
         }
 
-        // Loaded for all masters and a little beyond the period, to find every overlap of the shown visits.
+        // Loaded for all masters and beyond the period, to find every overlap of the shown visits. A shown visit
+        // may start up to the longest duration before the period, and a visit overlapping it as much earlier again.
         $visits = Visit::query()
             ->with([
                 'client:id,full_name',
@@ -37,7 +38,7 @@ class CalendarService
                 'device' => static fn ($query) => $query->withTrashed()->select(['id', 'name', 'deleted_at']),
                 'master:id,name',
             ])
-            ->where('starts_at', '>', $fromUtc->subMinutes(Service::MAX_DURATION_MINUTES))
+            ->where('starts_at', '>', $fromUtc->subMinutes(2 * Service::MAX_DURATION_MINUTES))
             ->where('starts_at', '<=', $toUtc->addMinutes(Service::MAX_DURATION_MINUTES))
             ->orderBy('starts_at')
             ->get();

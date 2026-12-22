@@ -6,7 +6,9 @@ use App\Enums\UserRole;
 use App\Models\SitePrice;
 use App\Models\User;
 use App\Services\Site\ServiceCatalog;
+use App\Support\ConcurrencyErrorDetector;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Contracts\Database\ConcurrencyErrorDetector as ConcurrencyErrorDetectorContract;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
@@ -19,6 +21,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->singleton(ConcurrencyErrorDetectorContract::class, ConcurrencyErrorDetector::class);
+
         // Not a singleton: every resolve reads the current price list, so an admin edit shows up
         // on the next page view and is checked by the next order form submit.
         $this->app->bind(ServiceCatalog::class, static function (): ServiceCatalog {
