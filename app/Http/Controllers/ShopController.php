@@ -10,6 +10,7 @@ use App\Services\Shop\ReservationRequests;
 use App\Services\Site\ServiceCatalog;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\Response;
@@ -82,20 +83,27 @@ class ShopController extends Controller
     /**
      * The current photo of a published product; admins also see photos of hidden ones.
      */
-    public function photo(string $product, string $file): Response
+    public function photo(Request $request, string $product, string $file): Response
     {
         $item = ShopProduct::query()->find((int) $product);
-        abort_if($item?->photo_path === null || basename($item->photo_path) !== $file, 404);
+        abort_if($item === null || $item->photoId() !== $file, 404);
         abort_unless($item->is_published || Gate::allows('manage-shop'), 404);
 
         $disk = Storage::disk(ShopProduct::PHOTO_DISK);
         abort_unless($disk->exists($item->photo_path), 404);
 
-        // A new photo gets a new file name, so the browser may keep this one.
-        return $disk->response($item->photo_path, null, [
-            'Cache-Control' => 'private, max-age=86400',
+        // A photo of a hidden product is never stored by the browser: it must not outlive the admin's session.
+        // A public one may be stored, but is checked here before every use, so it disappears once unpublished.
+        $response = $disk->response($item->photo_path, null, [
+            'Cache-Control' => $item->is_published ? 'private, no-cache' : 'private, no-store',
             'X-Content-Type-Options' => 'nosniff',
         ]);
+        if ($item->is_published) {
+            // Every uploaded photo has its own file name. Unchanged: 304 without the file.
+            $response->setEtag($file)->isNotModified($request);
+        }
+
+        return $response;
     }
 
     /**

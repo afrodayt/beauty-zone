@@ -25,6 +25,7 @@ class ShopReservationResource extends JsonResource
 
         return [
             'id' => $this->id,
+            'lock_version' => $this->lock_version,
             'status' => $this->status->value,
             'next_statuses' => array_column($this->status->next(), 'value'),
             'name' => $this->name,

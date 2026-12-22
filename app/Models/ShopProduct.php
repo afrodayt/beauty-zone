@@ -75,10 +75,18 @@ class ShopProduct extends Model
         return max(0, $this->stock_quantity - $this->held_quantity);
     }
 
+    /**
+     * The random file name: every uploaded photo gets a new one, so it identifies the photo.
+     */
+    public function photoId(): ?string
+    {
+        return $this->photo_path === null ? null : basename($this->photo_path);
+    }
+
     public function photoUrl(): ?string
     {
         return $this->photo_path === null
             ? null
-            : route('site.shop.photo', ['product' => $this->id, 'file' => basename($this->photo_path)], absolute: false);
+            : route('site.shop.photo', ['product' => $this->id, 'file' => $this->photoId()], absolute: false);
     }
 }

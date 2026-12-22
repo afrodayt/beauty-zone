@@ -18,6 +18,7 @@ class ShopProductResource extends JsonResource
             'id' => $this->id,
             'title' => $this->title,
             'description' => $this->description,
+            'photo_id' => $this->photoId(),
             'photo_url' => $this->photoUrl(),
             'price_cents' => $this->price_cents,
             // For the edit field: "45.50", no floating point.

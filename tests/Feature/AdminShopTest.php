@@ -10,6 +10,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\UsesShop;
@@ -120,17 +121,68 @@ class AdminShopTest extends TestCase
         $this->adjust($product, 'restock', 1)->assertStatus(409)->assertJsonPath('code', 'too_many');
     }
 
-    public function test_a_repeated_stock_adjustment_is_not_applied_twice(): void
+    public function test_a_sale_repeated_after_a_lost_answer_is_not_applied_twice(): void
     {
         $this->actingAs($this->user());
         $product = $this->product();
-        $sale = ['operation' => 'sale', 'quantity' => 1, 'lock_version' => $product->lock_version];
+        $url = self::PRODUCTS."/{$product->id}/stock";
+        $sale = [
+            'idempotency_key' => (string) Str::uuid(), 'operation' => 'sale', 'quantity' => 1, 'lock_version' => $product->lock_version,
+        ];
 
-        $this->postJson(self::PRODUCTS."/{$product->id}/stock", $sale)->assertOk();
-        $this->postJson(self::PRODUCTS."/{$product->id}/stock", $sale)
+        // 5 → 4, the answer is lost.
+        $this->postJson($url, $sale)->assertOk()->assertJsonPath('adjustment.replayed', false);
+        $this->assertStock([4, 0], $product);
+
+        // The admin refreshes the list and repeats the sale, with the old version and with the current one.
+        $current = $this->getJson(self::PRODUCTS)->json('data.0.lock_version');
+        $this->assertNotSame($sale['lock_version'], $current);
+        foreach ([$sale['lock_version'], $current] as $version) {
+            $this->postJson($url, [...$sale, 'lock_version' => $version])
+                ->assertOk()
+                ->assertJsonPath('data.stock_quantity', 4)
+                ->assertJsonPath('adjustment', ['stock_before' => 5, 'stock_after' => 4, 'replayed' => true]);
+        }
+
+        // Also after other changes: the answer shows the current stock and changes nothing.
+        $this->adjust($product, 'restock', 10)->assertOk();
+        $this->postJson($url, $sale)->assertOk()->assertJsonPath('data.stock_quantity', 14);
+        $this->assertStock([14, 0], $product);
+        $this->assertDatabaseCount('shop_stock_adjustments', 2);
+
+        // Another sale of the same quantity is a new change with its own key.
+        $this->adjust($product, 'sale', 1)->assertOk()->assertJsonPath('data.stock_quantity', 13);
+    }
+
+    public function test_a_stock_key_cannot_be_reused_for_another_change(): void
+    {
+        $this->actingAs($this->user());
+        $product = $this->product();
+        $other = $this->product();
+        $key = (string) Str::uuid();
+        $this->adjust($product, 'sale', 1, ['idempotency_key' => $key])->assertOk();
+
+        $this->adjust($product, 'sale', 2, ['idempotency_key' => $key])->assertStatus(409)->assertJsonPath('code', 'key_used');
+        $this->adjust($product, 'restock', 1, ['idempotency_key' => strtoupper($key)])->assertStatus(409)->assertJsonPath('code', 'key_used');
+        $this->adjust($other, 'sale', 1, ['idempotency_key' => $key])->assertStatus(409)->assertJsonPath('code', 'key_used');
+        $this->adjust($product, 'sale', 1, ['idempotency_key' => ''])->assertUnprocessable();
+
+        $this->assertStock([4, 0], $product);
+        $this->assertStock([5, 0], $other);
+    }
+
+    public function test_a_change_based_on_an_outdated_stock_is_refused_and_leaves_no_record(): void
+    {
+        $this->actingAs($this->user());
+        $product = $this->product();
+        $this->adjust($product, 'sale', 1)->assertOk();
+
+        $this->adjust($product, 'sale', 1, ['lock_version' => 1])
             ->assertStatus(409)
             ->assertJsonPath('code', 'stale')
             ->assertJsonPath('item.stock_quantity', 4);
+
+        $this->assertDatabaseCount('shop_stock_adjustments', 1);
     }
 
     public function test_stock_cannot_go_below_the_held_units(): void
@@ -156,21 +208,63 @@ class AdminShopTest extends TestCase
         $product = $this->product();
         $url = self::PRODUCTS."/{$product->id}/photo";
 
-        $first = $this->postJson($url, ['photo' => $this->upload('foto.png', base64_decode(self::PNG))])
-            ->assertOk()->json('data.photo_url');
-        $this->get($first)
+        $first = $this->uploadPhoto($product, null)->assertOk()->json('data');
+        $this->get($first['photo_url'])
             ->assertOk()
             ->assertHeader('Content-Type', 'image/png')
             ->assertHeader('X-Content-Type-Options', 'nosniff');
 
-        $second = $this->postJson($url, ['photo' => $this->upload('foto.png', base64_decode(self::PNG))])
-            ->assertOk()->json('data.photo_url');
-        $this->assertNotSame($first, $second);
-        $this->get($first)->assertNotFound();
+        $second = $this->uploadPhoto($product, $first['photo_id'])->assertOk()->json('data');
+        $this->assertNotSame($first['photo_url'], $second['photo_url']);
+        $this->get($first['photo_url'])->assertNotFound();
         $this->assertCount(1, $disk->allFiles());
 
-        $this->deleteJson($url)->assertOk()->assertJsonPath('data.photo_url', null);
+        // As the admin page sends it: in the query string.
+        $delete = $url.'?expected_photo='.$second['photo_id'];
+        $this->deleteJson($delete)->assertOk()->assertJsonPath('data.photo_url', null);
         $this->assertSame([], $disk->allFiles());
+        // Repeated after a lost answer: still removed.
+        $this->deleteJson($delete)->assertOk()->assertJsonPath('data.photo_url', null);
+    }
+
+    public function test_a_photo_replaced_by_someone_else_is_neither_removed_nor_replaced(): void
+    {
+        $disk = Storage::fake(ShopProduct::PHOTO_DISK);
+        $this->actingAs($this->user());
+        $product = $this->product();
+        $url = self::PRODUCTS."/{$product->id}/photo";
+        $seen = $this->uploadPhoto($product, null)->json('data.photo_id');
+        $newer = $this->uploadPhoto($product, $seen)->json('data.photo_id');
+
+        $this->deleteJson($url, ['expected_photo' => $seen])
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'photo_changed')
+            ->assertJsonPath('item.photo_id', $newer);
+        $this->uploadPhoto($product, $seen)->assertStatus(409)->assertJsonPath('item.photo_id', $newer);
+        $this->uploadPhoto($product, null)->assertStatus(409);
+        $this->deleteJson($url)->assertUnprocessable()->assertJsonValidationErrors(['expected_photo']);
+
+        // The refused files are not left behind.
+        $this->assertSame([ShopProduct::PHOTO_DIRECTORY.'/'.$newer], $disk->allFiles());
+    }
+
+    public function test_a_photo_is_not_usable_from_the_browser_cache_without_asking_the_server(): void
+    {
+        Storage::fake(ShopProduct::PHOTO_DISK);
+        $this->actingAs($this->user());
+        $product = $this->product();
+        $photo = $this->uploadPhoto($product, null)->json('data.photo_url');
+
+        $public = $this->get($photo)->assertOk();
+        $this->assertCacheControl('no-cache', $public);
+        $cached = ['If-None-Match' => $public->headers->get('ETag')];
+        $this->get($photo, $cached)->assertStatus(304);
+
+        // Unpublished: the admin gets a copy the browser must not keep, everyone else nothing, cached or not.
+        $product->update(['is_published' => false]);
+        $this->assertCacheControl('no-store', $this->get($photo, $cached)->assertOk());
+        $this->app['auth']->forgetGuards();
+        $this->get($photo, $cached)->assertNotFound();
     }
 
     public function test_the_photo_of_a_hidden_product_is_visible_only_to_admins(): void
@@ -178,9 +272,8 @@ class AdminShopTest extends TestCase
         Storage::fake(ShopProduct::PHOTO_DISK);
         $product = $this->product(['is_published' => false]);
         $admin = $this->user();
-        $photo = $this->actingAs($admin)
-            ->postJson(self::PRODUCTS."/{$product->id}/photo", ['photo' => $this->upload('foto.png', base64_decode(self::PNG))])
-            ->json('data.photo_url');
+        $this->actingAs($admin);
+        $photo = $this->uploadPhoto($product, null)->json('data.photo_url');
 
         $this->get($photo)->assertOk();
         $this->actingAs($this->user(UserRole::MASTER))->get($photo)->assertNotFound();
@@ -206,7 +299,7 @@ class AdminShopTest extends TestCase
         $product = $this->product();
 
         $this->actingAs($this->user())
-            ->postJson(self::PRODUCTS."/{$product->id}/photo", ['photo' => $this->upload($name, $content)])
+            ->postJson(self::PRODUCTS."/{$product->id}/photo", ['photo' => $this->upload($name, $content), 'expected_photo' => null])
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['photo']);
         $this->assertSame([], $disk->allFiles());
@@ -217,8 +310,9 @@ class AdminShopTest extends TestCase
         $product = $this->product();
 
         $this->actingAs($this->user())
-            ->postJson(self::PRODUCTS."/{$product->id}/photo", ['photo' => 'https://example.com/foto.png'])
-            ->assertUnprocessable();
+            ->postJson(self::PRODUCTS."/{$product->id}/photo", ['photo' => 'https://example.com/foto.png', 'expected_photo' => null])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['photo']);
     }
 
     /* ----- Reservations ----- */
@@ -380,7 +474,7 @@ class AdminShopTest extends TestCase
         $this->confirm($reservation, ['pickup_until' => $today->subDay()->toDateString()])
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['pickup_until']);
-        $this->patchJson($url, ['pickup_until' => $today->toDateString()])->assertStatus(409);
+        $this->patchJson($url, ['pickup_until' => $today->toDateString(), 'lock_version' => 1])->assertStatus(409);
         $this->confirm($reservation, ['pickup_until' => $today->toDateString()])
             ->assertOk()
             ->assertJsonPath('data.pickup_until', $today->toDateString())
@@ -392,10 +486,60 @@ class AdminShopTest extends TestCase
             ->assertJsonPath('data.0.pickup_overdue', true);
         $this->assertStock([5, 1], $product);
 
-        $this->patchJson($url, ['pickup_until' => null])->assertOk()->assertJsonPath('data.pickup_until', null);
+        $this->patchJson($url, ['pickup_until' => null, 'lock_version' => $reservation->fresh()->lock_version])
+            ->assertOk()
+            ->assertJsonPath('data.pickup_until', null);
+    }
+
+    public function test_a_pickup_date_changed_by_someone_else_is_not_overwritten(): void
+    {
+        $this->actingAs($this->user());
+        $product = $this->product();
+        $reservation = $this->pendingReservation($product);
+        $url = self::RESERVATIONS."/{$reservation->id}/pickup";
+        $day = fn (int $days): string => CarbonImmutable::today('Europe/Bratislava')->addDays($days)->toDateString();
+        $seen = $this->confirm($reservation, ['pickup_until' => $day(1)])->json('data.lock_version');
+
+        $first = ['pickup_until' => $day(2), 'lock_version' => $seen];
+        $this->patchJson($url, $first)->assertOk();
+        // The same save repeated after a lost answer changes nothing.
+        $saved = $this->patchJson($url, $first)->assertOk()->json('data.lock_version');
+        $this->assertSame($seen + 1, $saved);
+
+        $second = ['pickup_until' => $day(5), 'lock_version' => $seen];
+        $this->patchJson($url, $second)
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'pickup_changed')
+            ->assertJsonPath('item.pickup_until', $day(2))
+            ->assertJsonPath('item.status', 'CONFIRMED');
+        $this->patchJson($url, ['pickup_until' => $day(5)])->assertUnprocessable()->assertJsonValidationErrors(['lock_version']);
+
+        // Decided again after seeing the current date.
+        $this->patchJson($url, [...$second, 'lock_version' => $saved])->assertOk()->assertJsonPath('data.pickup_until', $day(5));
+
+        // Someone changed it and changed it back: the old save still does not go through.
+        $this->patchJson($url, ['pickup_until' => $day(1), 'lock_version' => $saved + 1])->assertOk();
+        $this->patchJson($url, $first)->assertStatus(409);
+
+        // Editing the date touches no stock, and a handed over reservation cannot be edited.
+        $this->assertStock([5, 1], $product);
+        $this->handOver($reservation)->assertOk();
+        $this->patchJson($url, ['pickup_until' => $day(3), 'lock_version' => $reservation->fresh()->lock_version])
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'stale');
+        $this->assertStock([4, 0], $product);
     }
 
     /* ----- Helpers ----- */
+
+    private function assertCacheControl(string $directive, TestResponse $response): void
+    {
+        $value = (string) $response->headers->get('Cache-Control');
+
+        $this->assertStringContainsString($directive, $value);
+        $this->assertStringContainsString('private', $value);
+        $this->assertStringNotContainsString('max-age', $value);
+    }
 
     private function confirm(ShopReservation $reservation, array $data = []): TestResponse
     {
@@ -415,12 +559,25 @@ class AdminShopTest extends TestCase
         return $this->postJson(self::RESERVATIONS."/{$reservation->id}/hand-over");
     }
 
-    private function adjust(ShopProduct $product, string $operation, int $quantity): TestResponse
+    private function adjust(ShopProduct $product, string $operation, int $quantity, array $data = []): TestResponse
     {
         return $this->postJson(self::PRODUCTS."/{$product->id}/stock", [
+            'idempotency_key' => (string) Str::uuid(),
             'operation' => $operation,
             'quantity' => $quantity,
             'lock_version' => $product->fresh()->lock_version,
+            ...$data,
+        ]);
+    }
+
+    /**
+     * Uploads a valid photo in place of the given one (null: the product has none).
+     */
+    private function uploadPhoto(ShopProduct $product, ?string $expected): TestResponse
+    {
+        return $this->postJson(self::PRODUCTS."/{$product->id}/photo", [
+            'photo' => $this->upload('foto.png', base64_decode(self::PNG)),
+            'expected_photo' => $expected,
         ]);
     }
 

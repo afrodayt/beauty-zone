@@ -109,18 +109,35 @@ final class ReservationWorkflow
     /**
      * The pickup date is a manual note: it never cancels or releases anything.
      *
+     * @param  int  $lockVersion  the version of the reservation the admin saw
+     *
      * @throws ShopRefusedException
      */
-    public function setPickupUntil(int $id, ?string $pickupUntil): ShopReservation
+    public function setPickupUntil(int $id, ?string $pickupUntil, int $lockVersion): ShopReservation
     {
-        return DB::transaction(function () use ($id, $pickupUntil): ShopReservation {
+        return DB::transaction(function () use ($id, $pickupUntil, $lockVersion): ShopReservation {
             $reservation = ShopReservation::query()->lockForUpdate()->findOrFail($id);
             if ($reservation->status !== ShopReservationStatus::CONFIRMED) {
                 throw $this->stale();
             }
-            $reservation->forceFill(['pickup_until' => $pickupUntil])->save();
+            // Nothing to change, e.g. a repeat after a lost answer.
+            if ($reservation->pickup_until?->toDateString() === $pickupUntil) {
+                return $reservation;
+            }
 
-            return $reservation;
+            $changed = ShopReservation::query()
+                ->whereKey($id)
+                ->where('status', ShopReservationStatus::CONFIRMED->value)
+                ->where('lock_version', $lockVersion)
+                ->increment('lock_version', 1, ['pickup_until' => $pickupUntil]);
+            if ($changed !== 1) {
+                throw new ShopRefusedException(
+                    'pickup_changed',
+                    'Срок не сохранён: его уже изменили в другом окне.'
+                );
+            }
+
+            return $reservation->refresh();
         }, 3);
     }
 
@@ -149,7 +166,7 @@ final class ReservationWorkflow
             $changed = ShopReservation::query()
                 ->whereKey($id)
                 ->where('status', $from->value)
-                ->update(['status' => $to->value, ...$values]);
+                ->increment('lock_version', 1, ['status' => $to->value, ...$values]);
             if ($changed !== 1) {
                 throw $this->stale();
             }

@@ -217,6 +217,7 @@ class ShopTest extends TestCase
 
     public function test_without_the_migration_only_the_shop_is_unavailable(): void
     {
+        Schema::drop('shop_stock_adjustments');
         Schema::drop('shop_reservations');
         Schema::drop('shop_products');
 

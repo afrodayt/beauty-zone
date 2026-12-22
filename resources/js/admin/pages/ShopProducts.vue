@@ -53,11 +53,12 @@
             </td>
             <td class="text-end text-nowrap">
               <button
-                class="btn btn-sm btn-outline-secondary me-1"
+                class="btn btn-sm me-1"
+                :class="unknownIds.includes(item.id) ? 'btn-warning' : 'btn-outline-secondary'"
                 type="button"
-                :aria-label="`Остаток: ${item.title}`"
+                :aria-label="`${unknownIds.includes(item.id) ? 'Проверить остаток' : 'Остаток'}: ${item.title}`"
                 @click="openStock(item)">
-                Остаток
+                {{ unknownIds.includes(item.id) ? "Проверить остаток" : "Остаток" }}
               </button>
               <button
                 class="btn btn-sm btn-outline-primary"
@@ -82,8 +83,23 @@
       ref="productModal"
       :title="editingId ? 'Изменить товар' : 'Новый товар'"
       static-backdrop>
-      <form id="shop-product-form" novalidate @submit.prevent="saveProduct">
+      <!-- inert while saving: nothing typed meanwhile can get lost when the answer arrives. -->
+      <form id="shop-product-form" novalidate :inert="saving" @submit.prevent="saveProduct">
         <div v-if="productMessage" class="alert alert-warning small" role="alert">{{ productMessage }}</div>
+
+        <div v-for="conflict in conflicts" :key="conflict.field" class="alert alert-danger small" role="alert">
+          <p class="fw-semibold mb-1">{{ productFields[conflict.field] }}: изменено и вами, и в другом окне</p>
+          <p class="conflict-value mb-1">Сейчас сохранено: {{ conflict.current || "пусто" }}</p>
+          <p class="conflict-value mb-2">У вас: {{ draft[conflict.field] || "пусто" }}</p>
+          <div class="d-flex flex-wrap gap-2">
+            <button class="btn btn-sm btn-outline-dark" type="button" @click="resolveConflict(conflict, true)">
+              Взять сохранённое
+            </button>
+            <button class="btn btn-sm btn-outline-dark" type="button" @click="resolveConflict(conflict, false)">
+              Оставить моё
+            </button>
+          </div>
+        </div>
 
         <div class="mb-3">
           <label class="form-label" for="shop-product-title">Название (как на сайте, по-словацки)</label>
@@ -163,7 +179,11 @@
       </form>
       <template #footer="{ close }">
         <button class="btn btn-outline-secondary" type="button" :disabled="saving" @click="close">Закрыть</button>
-        <button class="btn btn-primary" type="submit" form="shop-product-form" :disabled="saving">
+        <button
+          class="btn btn-primary"
+          type="submit"
+          form="shop-product-form"
+          :disabled="saving || conflicts.length > 0">
           <span v-if="saving" class="spinner-border spinner-border-sm me-1" aria-hidden="true" />
           Сохранить
         </button>
@@ -171,7 +191,7 @@
     </BaseModal>
 
     <BaseModal id="shop-stock-modal" ref="stockModal" title="Изменить остаток" static-backdrop>
-      <form v-if="stockItem" id="shop-stock-form" novalidate @submit.prevent="saveStock">
+      <form v-if="stockItem" id="shop-stock-form" novalidate :inert="saving" @submit.prevent="saveStock">
         <p class="mb-2 fw-semibold product-title">{{ stockItem.title }}</p>
         <p class="small text-secondary">
           На складе {{ stockItem.stock_quantity }}, отложено {{ stockItem.held_quantity }}, свободно
@@ -180,7 +200,11 @@
         <div v-if="stockMessage" class="alert alert-warning small" role="alert">{{ stockMessage }}</div>
         <div class="mb-3">
           <label class="form-label" for="shop-stock-operation">Действие</label>
-          <select id="shop-stock-operation" v-model="stock.operation" class="form-select">
+          <select
+            id="shop-stock-operation"
+            v-model="stock.operation"
+            class="form-select"
+            :disabled="stockUnknown !== null">
             <option value="sale">Продажа в салоне (−)</option>
             <option value="restock">Поступление (+)</option>
             <option value="count">Пересчёт: указать точный остаток</option>
@@ -197,7 +221,8 @@
             min="0"
             step="1"
             class="form-control"
-            :class="{ 'is-invalid': stockError }" />
+            :class="{ 'is-invalid': stockError }"
+            :disabled="stockUnknown !== null" />
           <div v-if="stockError" class="invalid-feedback">{{ stockError }}</div>
         </div>
       </form>
@@ -205,7 +230,7 @@
         <button class="btn btn-outline-secondary" type="button" :disabled="saving" @click="close">Закрыть</button>
         <button class="btn btn-primary" type="submit" form="shop-stock-form" :disabled="saving">
           <span v-if="saving" class="spinner-border spinner-border-sm me-1" aria-hidden="true" />
-          Применить
+          {{ stockUnknown ? "Узнать результат" : "Применить" }}
         </button>
       </template>
     </BaseModal>
@@ -217,6 +242,8 @@ import { onMounted, reactive, ref } from "vue";
 import BaseModal from "../components/BaseModal.vue";
 import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
+import { formValues, productFields, reconcile } from "../services/productDraft";
+import { createStockAttempts, newKey, stockOutcome } from "../services/stockAttempts";
 
 const items = ref([]);
 const loading = ref(false);
@@ -228,9 +255,15 @@ const productModal = ref(null);
 const photoInput = ref(null);
 const editingId = ref(null);
 const lockVersion = ref(null);
+// The saved values the form was started from or last reconciled with.
+const base = ref(formValues(null));
+// The photo shown in the form: replaced or removed only while it is still the saved one.
 const photoUrl = ref(null);
+const photoId = ref(null);
 const productErrors = ref({});
 const productMessage = ref("");
+// Fields changed both here and elsewhere: [{ field, current }]. Nothing is saved until each one is decided.
+const conflicts = ref([]);
 const draft = reactive({ title: "", description: "", price: "", stock_quantity: 0, is_published: false });
 
 const stockModal = ref(null);
@@ -238,6 +271,22 @@ const stockItem = ref(null);
 const stockMessage = ref("");
 const stockError = ref("");
 const stock = reactive({ operation: "sale", quantity: 1 });
+// The sent change shown in the form whose result is not known, or null. It can only be checked, not edited.
+const stockUnknown = ref(null);
+const unknownIds = ref([]);
+// A getter: with blocked storage even reading window.localStorage throws, which the service handles.
+const stockAttempts = createStockAttempts(
+  {
+    getItem: (name) => window.localStorage.getItem(name),
+    setItem: (name, value) => window.localStorage.setItem(name, value),
+    removeItem: (name) => window.localStorage.removeItem(name),
+  },
+  newKey
+);
+
+function refreshUnknown() {
+  unknownIds.value = items.value.map((item) => item.id).filter((id) => stockAttempts.unknown(id));
+}
 
 async function load() {
   if (loading.value) {
@@ -249,6 +298,7 @@ async function load() {
   try {
     const payload = await api.get("/shop-products", {}, { silent: true });
     items.value = payload.data || [];
+    refreshUnknown();
     error.value = "";
     loaded.value = true;
   } catch (exception) {
@@ -289,20 +339,22 @@ function failureText(exception) {
 
 /* ----- Product ----- */
 
-function openProduct(item) {
+// The next save is based on this saved state. The photo is not taken over: it has its own check.
+function startFrom(item) {
   editingId.value = item?.id ?? null;
   lockVersion.value = item?.lock_version ?? null;
+  base.value = formValues(item);
+}
+
+function openProduct(item) {
+  startFrom(item);
   photoUrl.value = item?.photo_url ?? null;
+  photoId.value = item?.photo_id ?? null;
   productErrors.value = {};
   productMessage.value = "";
+  conflicts.value = [];
   photoInput.value.value = "";
-  Object.assign(draft, {
-    title: item?.title ?? "",
-    description: item?.description ?? "",
-    price: item?.price.replace(".", ",") ?? "",
-    stock_quantity: 0,
-    is_published: item?.is_published ?? false,
-  });
+  Object.assign(draft, { ...formValues(item), stock_quantity: 0 });
   productModal.value.open();
 }
 
@@ -310,7 +362,7 @@ const openCreate = () => openProduct(null);
 const openEdit = (item) => openProduct(item);
 
 async function saveProduct() {
-  if (saving.value) {
+  if (saving.value || conflicts.value.length) {
     return;
   }
 
@@ -321,41 +373,36 @@ async function saveProduct() {
   const { stock_quantity: stockQuantity, ...values } = draft;
 
   try {
-    const payload = editingId.value
-      ? await api.patch(
-          `/shop-products/${editingId.value}`,
-          { ...values, lock_version: lockVersion.value },
-          { silent: true }
-        )
-      : await api.post("/shop-products", { ...values, stock_quantity: stockQuantity }, { silent: true });
-    replaceItem(payload.data);
+    const item = editingId.value
+      ? await updateProduct(values)
+      : (await api.post("/shop-products", { ...values, stock_quantity: stockQuantity }, { silent: true })).data;
+
+    if (!item) {
+      return;
+    }
+
+    replaceItem(item);
     // From here on the product exists: if only the photo fails, the next save updates it.
-    editingId.value = payload.data.id;
-    lockVersion.value = payload.data.lock_version;
+    startFrom(item);
 
     if (file && !(await uploadPhoto(file))) {
       return;
     }
 
-    pushFlash(`Сохранено: ${payload.data.title}`);
+    pushFlash(`Сохранено: ${item.title}`);
     productModal.value.close();
   } catch (exception) {
     const response = exception?.response;
 
     if (response?.status === 422) {
       productErrors.value = fieldErrors(exception);
-    } else if (response?.status === 409 && response.data?.item) {
-      // The admin's values stay in the form; the next save is based on the current version.
-      const current = response.data.item;
-      replaceItem(current);
-      lockVersion.value = current.lock_version;
-      productMessage.value = `${response.data.message} Сейчас сохранено: «${current.title}», ${
-        current.price_formatted
-      }, ${current.is_published ? "опубликован" : "скрыт"}.`;
     } else if (!response && !editingId.value) {
       await load();
       productMessage.value =
         "Нет ответа от сервера: товар мог сохраниться. Прежде чем повторить, проверьте, нет ли его уже в списке.";
+    } else if (!response) {
+      productMessage.value =
+        "Нет ответа от сервера: изменения могли сохраниться. Сохраните ещё раз — чужие изменения не будут затёрты.";
     } else {
       productMessage.value = failureText(exception);
     }
@@ -364,9 +411,67 @@ async function saveProduct() {
   }
 }
 
+/*
+ * Returns the saved product, or null when it was changed meanwhile and the admin has to look at the form again:
+ * fields only the other side changed are taken over, fields changed on both sides wait for a decision.
+ */
+async function updateProduct(values) {
+  try {
+    const payload = await api.patch(
+      `/shop-products/${editingId.value}`,
+      { ...values, lock_version: lockVersion.value },
+      { silent: true }
+    );
+
+    return payload.data;
+  } catch (exception) {
+    const response = exception?.response;
+
+    if (response?.status !== 409 || !response.data?.item) {
+      throw exception;
+    }
+
+    const item = response.data.item;
+    const current = formValues(item);
+    const result = reconcile(base.value, current, values);
+
+    if (result.saved) {
+      return item;
+    }
+
+    replaceItem(item);
+    startFrom(item);
+    Object.assign(draft, result.values);
+    conflicts.value = result.conflicts.map((field) => ({ field, current: current[field] }));
+    productMessage.value = [
+      response.data.message,
+      result.updated.length
+        ? `В форму взяты новые значения: ${result.updated.map((field) => productFields[field]).join(", ")}.`
+        : "",
+      result.conflicts.length ? "Выберите значение для полей ниже." : "Проверьте форму и сохраните ещё раз.",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    return null;
+  }
+}
+
+function resolveConflict(conflict, takeCurrent) {
+  if (takeCurrent) {
+    draft[conflict.field] = conflict.current;
+  }
+  conflicts.value = conflicts.value.filter((entry) => entry.field !== conflict.field);
+
+  if (!conflicts.value.length) {
+    productMessage.value = "Ещё не сохранено: проверьте форму и нажмите «Сохранить».";
+  }
+}
+
 async function uploadPhoto(file) {
   const body = new FormData();
   body.append("photo", file);
+  body.append("expected_photo", photoId.value ?? "");
 
   try {
     const payload = await api.post(`/shop-products/${editingId.value}/photo`, body, { silent: true });
@@ -374,16 +479,27 @@ async function uploadPhoto(file) {
 
     return true;
   } catch (exception) {
-    const status = exception?.response?.status;
-    productErrors.value = {
-      photo:
-        status === 422
-          ? fieldErrors(exception).photo
-          : status === 413
-          ? "Фото слишком большое для сервера."
-          : "Фото не загрузилось. Попробуйте ещё раз.",
-    };
+    const response = exception?.response;
     productMessage.value = "Данные товара сохранены, но фото — нет.";
+
+    if (response?.status === 409 && response.data?.item) {
+      takePhoto(response.data.item);
+      productErrors.value = {
+        photo: `${response.data.message} Если нужен выбранный файл, сохраните ещё раз; если нет — закройте форму.`,
+      };
+    } else if (response?.status === 422) {
+      const errors = fieldErrors(exception);
+      productErrors.value = { photo: errors.photo ?? errors.expected_photo };
+    } else if (response?.status === 413) {
+      productErrors.value = { photo: "Фото слишком большое для сервера." };
+    } else if (!response) {
+      productMessage.value = "Данные товара сохранены.";
+      productErrors.value = {
+        photo: "Нет ответа от сервера: фото могло загрузиться. Закройте форму и обновите список.",
+      };
+    } else {
+      productErrors.value = { photo: "Фото не загрузилось. Попробуйте ещё раз." };
+    }
 
     return false;
   }
@@ -392,9 +508,11 @@ async function uploadPhoto(file) {
 // Only the photo: the other fields may have been changed by someone else and have their own version check.
 function takePhoto(item) {
   photoUrl.value = item.photo_url;
+  photoId.value = item.photo_id;
   const row = items.value.find((entry) => entry.id === item.id);
   if (row) {
     row.photo_url = item.photo_url;
+    row.photo_id = item.photo_id;
   }
 }
 
@@ -406,10 +524,14 @@ async function removePhoto() {
   saving.value = true;
 
   try {
-    const payload = await api.delete(`/shop-products/${editingId.value}/photo`);
+    const expected = encodeURIComponent(photoId.value);
+    const payload = await api.delete(`/shop-products/${editingId.value}/photo?expected_photo=${expected}`);
     takePhoto(payload.data);
-  } catch {
-    // The API client has already shown the error.
+  } catch (exception) {
+    // The API client has already shown the error. A photo replaced meanwhile is kept and shown.
+    if (exception?.response?.status === 409 && exception.response.data?.item) {
+      takePhoto(exception.response.data.item);
+    }
   } finally {
     saving.value = false;
   }
@@ -421,8 +543,44 @@ function openStock(item) {
   stockItem.value = item;
   stockMessage.value = "";
   stockError.value = "";
+  stockUnknown.value = null;
   Object.assign(stock, { operation: "sale", quantity: 1 });
+
+  const unknown = stockAttempts.unknown(item.id);
+  if (unknown) {
+    showUnknown(unknown);
+  }
+
   stockModal.value.open();
+}
+
+function showUnknown(body) {
+  stockUnknown.value = body;
+  Object.assign(stock, { operation: body.operation, quantity: body.quantity });
+  stockMessage.value =
+    "Результат неизвестен: изменение ниже отправлено, но понятного ответа нет. Остаток выше может быть устаревшим. " +
+    "Новое изменение можно ввести только после проверки. «Узнать результат» не посчитает его второй раз; " +
+    "если оно не дошло до сервера, оно применится сейчас.";
+}
+
+// Another tab has sent or finished a change since this form was opened: nothing is sent from here.
+async function showOtherTab(productId) {
+  const unknown = stockAttempts.unknown(productId);
+
+  if (unknown) {
+    showUnknown(unknown);
+    return;
+  }
+
+  stockUnknown.value = null;
+  stock.quantity = "";
+  stockMessage.value =
+    "Ничего не отправлено: результат этого изменения уже получен в другой вкладке. " +
+    "Сверьте остаток и, если нужно, введите новое изменение.";
+  saving.value = true;
+  await load();
+  stockItem.value = items.value.find((item) => item.id === productId) ?? stockItem.value;
+  saving.value = false;
 }
 
 async function saveStock() {
@@ -430,37 +588,68 @@ async function saveStock() {
     return;
   }
 
+  stockError.value = "";
+  const productId = stockItem.value.id;
+  // An unknown change is sent again exactly as it was, never with the current form or version.
+  const body = stockAttempts.begin(
+    productId,
+    { ...stock, lock_version: stockItem.value.lock_version },
+    stockUnknown.value?.idempotency_key
+  );
+
+  if (!body) {
+    await showOtherTab(productId);
+    return;
+  }
+
   saving.value = true;
   stockMessage.value = "";
-  stockError.value = "";
+  let response;
 
   try {
-    const payload = await api.post(
-      `/shop-products/${stockItem.value.id}/stock`,
-      { ...stock, lock_version: stockItem.value.lock_version },
-      { silent: true }
-    );
-    replaceItem(payload.data);
-    pushFlash(`${payload.data.title}: на складе ${payload.data.stock_quantity} шт.`);
-    stockModal.value.close();
+    response = { status: 200, data: await api.post(`/shop-products/${productId}/stock`, body, { silent: true }) };
   } catch (exception) {
-    const response = exception?.response;
-
-    if (response?.status === 422) {
-      stockError.value = Object.values(fieldErrors(exception))[0];
-    } else if (response?.status === 409 && response.data?.item) {
-      replaceItem(response.data.item);
-      stockItem.value = response.data.item;
-      stockMessage.value = response.data.message;
-    } else if (!response) {
-      // The version the admin saw is sent again, so a repeat never counts twice.
-      stockMessage.value = "Нет ответа от сервера. Нажмите «Применить» ещё раз — дважды изменение не применится.";
-    } else {
-      stockMessage.value = failureText(exception);
-    }
-  } finally {
-    saving.value = false;
+    response = exception?.response;
   }
+
+  const outcome = stockOutcome(response);
+  stockAttempts.settle(productId, outcome, body.idempotency_key);
+  saving.value = false;
+
+  if (outcome === "unknown") {
+    showUnknown(body);
+    refreshUnknown();
+    return;
+  }
+
+  const { data } = response;
+  stockUnknown.value = null;
+
+  if (outcome === "done") {
+    const { stock_before: before, stock_after: after, replayed } = data.adjustment;
+    replaceItem(data.data);
+    pushFlash(
+      replayed
+        ? `${data.data.title}: изменение уже было применено (${before} → ${after}), второй раз не посчитано. ` +
+            `Сейчас на складе ${data.data.stock_quantity} шт.`
+        : `${data.data.title}: на складе ${data.data.stock_quantity} шт.`,
+      "success",
+      replayed ? 8000 : 3000
+    );
+    stockModal.value.close();
+  } else if (data.item) {
+    replaceItem(data.item);
+    stockItem.value = data.item;
+    stockMessage.value = data.message;
+    if (outcome === "rejected") {
+      // Based on an outdated stock: the quantity has to be entered again.
+      stock.quantity = "";
+    }
+  } else {
+    stockError.value = Object.values(data.errors)[0][0];
+  }
+
+  refreshUnknown();
 }
 
 onMounted(load);
@@ -472,6 +661,11 @@ onMounted(load);
   height: 56px;
   object-fit: cover;
   border-radius: 0.25rem;
+}
+
+.conflict-value {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 .product-title {

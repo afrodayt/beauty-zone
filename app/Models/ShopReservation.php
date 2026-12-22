@@ -42,6 +42,7 @@ class ShopReservation extends Model
             'product_id' => 'int',
             'price_cents' => 'int',
             'quantity' => 'int',
+            'lock_version' => 'int',
             'status' => ShopReservationStatus::class,
             'pickup_until' => 'date:Y-m-d',
             'confirmed_at' => 'datetime',

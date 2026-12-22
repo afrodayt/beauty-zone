@@ -66,6 +66,7 @@ class ShopReservationController extends Controller
         return $this->run((int) $reservation, fn (int $id): ShopReservation => $this->workflow->setPickupUntil(
             $id,
             $request->validated('pickup_until'),
+            $request->integer('lock_version'),
         ));
     }
 

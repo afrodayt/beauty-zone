@@ -3,13 +3,17 @@
 namespace App\Services\Shop;
 
 use App\Models\ShopProduct;
+use App\Models\ShopStockAdjustment;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 
 /**
  * Manual changes of the physical stock: a sale at the counter, a restock, or a recount.
  *
- * Each adjustment is based on the lock_version the admin saw, so the same adjustment repeated after a
- * lost answer is refused instead of applied twice. The stock never goes below the held units.
+ * The browser sends one idempotency key per change. An applied change is recorded with its key in the same
+ * transaction, so repeating it after a lost answer returns the recorded result, also when the repeat carries
+ * a newer lock_version. A change that was not applied yet still needs the version the admin saw.
+ * The stock never goes below the held units.
  */
 final class ProductStock
 {
@@ -22,53 +26,92 @@ final class ProductStock
     /**
      * @throws ShopRefusedException
      */
-    public function adjust(int $id, string $operation, int $quantity, int $lockVersion): ShopProduct
+    public function adjust(int $id, string $key, string $operation, int $quantity, int $lockVersion): StockAdjustmentResult
     {
-        return DB::transaction(function () use ($id, $operation, $quantity, $lockVersion): ShopProduct {
-            $product = ShopProduct::query()->lockForUpdate()->findOrFail($id);
+        try {
+            return DB::transaction(function () use ($id, $key, $operation, $quantity, $lockVersion): StockAdjustmentResult {
+                // Locked before the key is looked up: a repeat waits for the first request and then finds its row.
+                $product = ShopProduct::query()->lockForUpdate()->findOrFail($id);
 
-            if ($product->lock_version !== $lockVersion) {
-                throw $this->stale();
-            }
+                $applied = ShopStockAdjustment::query()->where('idempotency_key', $key)->first();
+                if ($applied !== null) {
+                    if ([$applied->product_id, $applied->operation, $applied->quantity] !== [$id, $operation, $quantity]) {
+                        throw $this->keyUsed($applied);
+                    }
 
-            $stock = match ($operation) {
-                self::SALE => $product->stock_quantity - $quantity,
-                self::RESTOCK => $product->stock_quantity + $quantity,
-                self::COUNT => $quantity,
-            };
+                    return new StockAdjustmentResult($product, $applied, replayed: true);
+                }
 
-            if ($stock < $product->held_quantity) {
-                throw new ShopRefusedException(
-                    'below_held',
-                    "Остаток не изменён: {$product->held_quantity} шт. отложено по подтверждённым резервам, "
-                    ."свободно {$product->availableQuantity()} шт."
-                );
-            }
-            if ($stock > ShopProduct::STOCK_MAX) {
-                throw new ShopRefusedException(
-                    'too_many',
-                    'Остаток не изменён: он не может быть больше '.ShopProduct::STOCK_MAX.' шт.'
-                );
-            }
+                return $this->apply($product, $key, $operation, $quantity, $lockVersion);
+            }, 3);
+        } catch (UniqueConstraintViolationException) {
+            // The same key arrived for another product at the same moment; this change was rolled back.
+            throw $this->keyUsed(ShopStockAdjustment::query()->where('idempotency_key', $key)->firstOrFail());
+        }
+    }
 
-            $saved = ShopProduct::query()
-                ->whereKey($id)
-                ->where('lock_version', $lockVersion)
-                ->where('held_quantity', '<=', $stock)
-                ->increment('lock_version', 1, ['stock_quantity' => $stock]);
-            if ($saved !== 1) {
-                throw $this->stale();
-            }
+    private function apply(ShopProduct $product, string $key, string $operation, int $quantity, int $lockVersion): StockAdjustmentResult
+    {
+        if ($product->lock_version !== $lockVersion) {
+            throw $this->stale();
+        }
 
-            return $product->refresh();
-        }, 3);
+        $before = $product->stock_quantity;
+        $after = match ($operation) {
+            self::SALE => $before - $quantity,
+            self::RESTOCK => $before + $quantity,
+            self::COUNT => $quantity,
+        };
+
+        if ($after < $product->held_quantity) {
+            throw new ShopRefusedException(
+                'below_held',
+                "Остаток не изменён: {$product->held_quantity} шт. отложено по подтверждённым резервам, "
+                ."свободно {$product->availableQuantity()} шт."
+            );
+        }
+        if ($after > ShopProduct::STOCK_MAX) {
+            throw new ShopRefusedException(
+                'too_many',
+                'Остаток не изменён: он не может быть больше '.ShopProduct::STOCK_MAX.' шт.'
+            );
+        }
+
+        $saved = ShopProduct::query()
+            ->whereKey($product->id)
+            ->where('lock_version', $lockVersion)
+            ->where('held_quantity', '<=', $after)
+            ->increment('lock_version', 1, ['stock_quantity' => $after]);
+        if ($saved !== 1) {
+            throw $this->stale();
+        }
+
+        $adjustment = ShopStockAdjustment::query()->create([
+            'idempotency_key' => $key,
+            'product_id' => $product->id,
+            'operation' => $operation,
+            'quantity' => $quantity,
+            'stock_before' => $before,
+            'stock_after' => $after,
+        ]);
+
+        return new StockAdjustmentResult($product->refresh(), $adjustment, replayed: false);
     }
 
     private function stale(): ShopRefusedException
     {
         return new ShopRefusedException(
             'stale',
-            'Товар уже изменился, остаток не тронут. Показаны актуальные данные — проверьте их и повторите, если нужно.'
+            'Изменение НЕ применено: товар успел измениться. Сверьте остаток и, если нужно, введите изменение заново.'
+        );
+    }
+
+    private function keyUsed(ShopStockAdjustment $applied): ShopRefusedException
+    {
+        return new ShopRefusedException(
+            'key_used',
+            "Это изменение НЕ применено: раньше уже прошло предыдущее из этой формы ({$applied->stock_before} → "
+            ."{$applied->stock_after} шт.). Сверьте остаток и, если нужно, введите изменение заново."
         );
     }
 }

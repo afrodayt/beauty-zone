@@ -37,7 +37,11 @@ class ShopReservationActionRequest extends FormRequest
                     ShopReservationStatus::CONFIRMED->value,
                 ])],
             ],
-            'pickup' => ['pickup_until' => ['bail', 'present', 'nullable', ...$pickup]],
+            'pickup' => [
+                'pickup_until' => ['bail', 'present', 'nullable', ...$pickup],
+                // The version of the reservation the admin started editing from.
+                'lock_version' => ['required', 'integer', 'min:1'],
+            ],
             default => [],
         };
     }
@@ -52,6 +56,7 @@ class ShopReservationActionRequest extends FormRequest
             'pickup_until.*' => 'Укажите дату самовывоза или оставьте поле пустым.',
             'seen_price_cents.*' => 'Обновите страницу и повторите.',
             'seen_status.*' => 'Обновите страницу и повторите.',
+            'lock_version.*' => 'Обновите страницу и повторите.',
         ];
     }
 }

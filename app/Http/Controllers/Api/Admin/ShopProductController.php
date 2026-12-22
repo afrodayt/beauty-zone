@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\ShopPhotoDeleteRequest;
 use App\Http\Requests\Admin\ShopPhotoRequest;
 use App\Http\Requests\Admin\ShopProductStoreRequest;
 use App\Http\Requests\Admin\ShopProductUpdateRequest;
@@ -51,7 +52,7 @@ class ShopProductController extends Controller
             ->increment('lock_version', 1, $request->productValues());
 
         if ($saved === 0) {
-            return $this->refused($item, 'stale', 'Товар уже изменился в другом окне. Проверьте актуальные данные и сохраните ещё раз.');
+            return $this->refused($item, 'stale', 'Не сохранено: товар изменился, пока вы его редактировали.');
         }
 
         return (new ShopProductResource($item->refresh()))->response();
@@ -62,8 +63,9 @@ class ShopProductController extends Controller
         $id = (int) $product;
 
         try {
-            $item = $stock->adjust(
+            $result = $stock->adjust(
                 $id,
+                strtolower($request->validated('idempotency_key')),
                 $request->validated('operation'),
                 $request->integer('quantity'),
                 $request->integer('lock_version'),
@@ -72,7 +74,13 @@ class ShopProductController extends Controller
             return $this->refused(ShopProduct::query()->findOrFail($id), $exception->reason, $exception->getMessage());
         }
 
-        return (new ShopProductResource($item))->response();
+        return (new ShopProductResource($result->product))
+            ->additional(['adjustment' => [
+                'stock_before' => $result->adjustment->stock_before,
+                'stock_after' => $result->adjustment->stock_after,
+                'replayed' => $result->replayed,
+            ]])
+            ->response();
     }
 
     public function storePhoto(ShopPhotoRequest $request, string $product): JsonResponse
@@ -84,30 +92,43 @@ class ShopProductController extends Controller
         $path = $request->file('photo')->store(ShopProduct::PHOTO_DIRECTORY, ShopProduct::PHOTO_DISK);
         abort_if($path === false, 500, 'Не удалось сохранить фото на сервере.');
 
-        return $this->replacePhoto($item->id, $path);
+        return $this->replacePhoto($item->id, $request->validated('expected_photo'), $path);
     }
 
-    public function destroyPhoto(string $product): JsonResponse
+    public function destroyPhoto(ShopPhotoDeleteRequest $request, string $product): JsonResponse
     {
-        return $this->replacePhoto((int) $product, null);
+        return $this->replacePhoto((int) $product, $request->validated('expected_photo'), null);
     }
 
-    private function replacePhoto(int $id, ?string $path): JsonResponse
+    /**
+     * Replaces or removes the photo only if it is still the one the admin saw.
+     */
+    private function replacePhoto(int $id, ?string $expected, ?string $path): JsonResponse
     {
-        [$item, $old] = DB::transaction(function () use ($id, $path): array {
+        [$item, $unused, $saved] = DB::transaction(function () use ($id, $expected, $path): array {
             $item = ShopProduct::query()->lockForUpdate()->findOrFail($id);
             $old = $item->photo_path;
+
+            // Already removed, e.g. a repeat after a lost answer.
+            if ($path === null && $old === null) {
+                return [$item, null, true];
+            }
+            if ($item->photoId() !== $expected) {
+                return [$item, $path, false];
+            }
             $item->forceFill(['photo_path' => $path])->save();
 
-            return [$item, $old];
+            return [$item, $old, true];
         }, 3);
 
         // Only after the new path is saved: a failure leaves an unused file, never a missing photo.
-        if ($old !== null && $old !== $path) {
-            Storage::disk(ShopProduct::PHOTO_DISK)->delete($old);
+        if ($unused !== null) {
+            Storage::disk(ShopProduct::PHOTO_DISK)->delete($unused);
         }
 
-        return (new ShopProductResource($item))->response();
+        return $saved
+            ? (new ShopProductResource($item))->response()
+            : $this->refused($item, 'photo_changed', 'Фото не изменено: его уже заменили или удалили. Показано актуальное фото.');
     }
 
     private function refused(ShopProduct $product, string $code, string $message): JsonResponse

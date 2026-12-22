@@ -161,10 +161,12 @@
         <div v-if="pickupError" class="invalid-feedback">{{ pickupError }}</div>
       </form>
       <template #footer="{ close }">
-        <button class="btn btn-outline-secondary" type="button" :disabled="acting" @click="close">Закрыть</button>
+        <button class="btn btn-outline-secondary" type="button" :disabled="acting" @click="close">
+          {{ pickupConflict ? "Оставить сохранённый" : "Закрыть" }}
+        </button>
         <button class="btn btn-success" type="submit" form="shop-reservation-form" :disabled="acting">
           <span v-if="acting" class="spinner-border spinner-border-sm me-1" aria-hidden="true" />
-          {{ mode === "confirm" ? "Подтвердить" : "Сохранить" }}
+          {{ mode === "confirm" ? "Подтвердить" : pickupConflict ? "Заменить моим" : "Сохранить" }}
         </button>
       </template>
     </BaseModal>
@@ -197,6 +199,8 @@ const mode = ref("confirm");
 const selected = ref(null);
 const pickupUntil = ref("");
 const pickupError = ref("");
+// Someone else changed the date meanwhile: the admin sees both dates and chooses.
+const pickupConflict = ref(false);
 const message = ref("");
 
 const isOpen = (item) => item.next_statuses.length > 0;
@@ -271,6 +275,7 @@ function openModal(item, newMode) {
   mode.value = newMode;
   pickupUntil.value = item.pickup_until ?? "";
   pickupError.value = "";
+  pickupConflict.value = false;
   message.value = "";
   modal.value.open();
 }
@@ -296,7 +301,15 @@ async function submitModal() {
             ),
           "Резерв подтверждён, товар отложен. Сообщите клиенту."
         )
-      : await act(() => api.patch(`${url}/pickup`, { pickup_until: pickup }, { silent: true }), "Срок сохранён.");
+      : await act(
+          () =>
+            api.patch(
+              `${url}/pickup`,
+              { pickup_until: pickup, lock_version: selected.value.lock_version },
+              { silent: true }
+            ),
+          "Срок сохранён."
+        );
 
   if (!failed) {
     modal.value.close();
@@ -313,7 +326,10 @@ async function submitModal() {
   if (failed.status === 409 && failed.data?.item) {
     selected.value = failed.data.item;
     const expected = mode.value === "confirm" ? "PENDING" : "CONFIRMED";
-    if (selected.value.status !== expected) {
+    if (failed.data.code === "pickup_changed") {
+      pickupConflict.value = true;
+      message.value += ` Сейчас сохранено: ${formatDate(selected.value.pickup_until)}, у вас: ${formatDate(pickup)}.`;
+    } else if (selected.value.status !== expected) {
       // Nothing left to do here: the list shows the current state.
       pushFlash(message.value, "warning", 8000);
       modal.value.close();

@@ -29,6 +29,8 @@ class ShopPhotoRequest extends FormRequest
                 'mimetypes:image/jpeg,image/png,image/webp',
                 'dimensions:min_width=1,min_height=1,max_width=6000,max_height=6000',
             ],
+            // photo_id of the photo the admin saw (empty: none), so that a newer one is not replaced unseen.
+            'expected_photo' => ['present', 'nullable', 'string', 'max:255'],
         ];
     }
 
@@ -42,6 +44,7 @@ class ShopPhotoRequest extends FormRequest
             'photo.uploaded' => 'Фото не загрузилось: возможно, оно слишком большое. Попробуйте файл до 5 МБ.',
             'photo.dimensions' => 'Фото не читается или больше 6000 × 6000 пикселей.',
             'photo.*' => 'Выберите фото в формате JPG, PNG или WebP.',
+            'expected_photo.*' => 'Обновите страницу и повторите.',
         ];
     }
 }
