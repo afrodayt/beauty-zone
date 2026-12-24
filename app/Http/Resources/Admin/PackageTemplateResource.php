@@ -27,6 +27,8 @@ class PackageTemplateResource extends JsonResource
             'duration_days' => $this->duration_days,
             'description' => $this->description,
             'is_active' => $this->is_active,
+            'client_packages_count' => $this->whenCounted('clientPackages'),
+            'revision' => $this->revision(),
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),
         ];

@@ -119,7 +119,7 @@ class ClientController extends Controller
             ->latest('paid_at')->orderByDesc('id')
             ->paginate(self::HISTORY_PAGE_SIZE, ['*'], 'payments_page', max(1, $request->integer('payments_page', 1)));
 
-        $packages = $client->clientPackages()->with('template:id,name')->latest('created_at')->get();
+        $packages = $client->clientPackages()->with(ClientPackageController::RELATIONS)->latest('created_at')->orderByDesc('id')->get();
 
         $linked = [];
         if (Gate::allows('manage-client-acquisition')) {

@@ -39,6 +39,6 @@ class PackageRedemption extends Model
 
     public function visit(): BelongsTo
     {
-        return $this->belongsTo(Visit::class);
+        return $this->belongsTo(Visit::class)->withTrashed();
     }
 }

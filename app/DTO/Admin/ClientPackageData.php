@@ -2,7 +2,6 @@
 
 namespace App\DTO\Admin;
 
-use App\Enums\PackageStatus;
 use Carbon\CarbonImmutable;
 
 readonly class ClientPackageData
@@ -15,9 +14,7 @@ readonly class ClientPackageData
         public int $remainingProcedures,
         public string $purchasedAmount,
         public ?CarbonImmutable $expiresAtUtc,
-        public PackageStatus $status,
-    ) {
-    }
+    ) {}
 
     /**
      * @param  array<string, mixed>  $data
@@ -34,7 +31,6 @@ readonly class ClientPackageData
             expiresAtUtc: isset($data['expires_at']) && $data['expires_at'] !== null
                 ? CarbonImmutable::parse((string) $data['expires_at'])->utc()
                 : null,
-            status: PackageStatus::from((string) $data['status']),
         );
     }
 }

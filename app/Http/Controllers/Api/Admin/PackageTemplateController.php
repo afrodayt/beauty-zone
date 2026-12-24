@@ -6,10 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\PackageTemplateStoreRequest;
 use App\Http\Requests\Admin\PackageTemplateUpdateRequest;
 use App\Http\Resources\Admin\PackageTemplateResource;
+use App\Models\ClientPackage;
 use App\Models\PackageTemplate;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class PackageTemplateController extends Controller
 {
@@ -17,9 +20,10 @@ class PackageTemplateController extends Controller
     {
         $templates = PackageTemplate::query()
             ->with('service:id,name,color')
+            ->withCount(['clientPackages' => static fn ($query) => $query->withTrashed()])
             ->when($request->has('active'), static fn ($query): mixed => $query->where('is_active', $request->boolean('active')))
-            ->orderByDesc('created_at')
-            ->paginate((int) $request->integer('per_page', 20));
+            ->orderByDesc('created_at')->orderByDesc('id')
+            ->paginate(max(1, min(100, (int) $request->integer('per_page', 20))));
 
         return PackageTemplateResource::collection($templates);
     }
@@ -39,23 +43,43 @@ class PackageTemplateController extends Controller
         return new PackageTemplateResource($packageTemplate->load('service:id,name,color'));
     }
 
-    public function update(
-        PackageTemplateUpdateRequest $request,
-        PackageTemplate $packageTemplate
-    ): PackageTemplateResource {
-        $packageTemplate->fill([
-            ...$request->validated(),
-            'is_active' => $request->boolean('is_active', $packageTemplate->is_active),
-        ]);
-        $packageTemplate->save();
+    /**
+     * Sold packages hold their own name, procedures, amount and term. Only the service is read through the
+     * template, so it is fixed once the template has been sold.
+     */
+    public function update(PackageTemplateUpdateRequest $request, PackageTemplate $packageTemplate): PackageTemplateResource
+    {
+        $template = DB::transaction(function () use ($request, $packageTemplate): PackageTemplate {
+            // An assignment holds a shared lock on the template, so the sale check below cannot miss it.
+            $current = PackageTemplate::query()->lockForUpdate()->findOrFail($packageTemplate->id);
+            abort_unless(
+                hash_equals($current->revision(), $request->validated('revision')),
+                409,
+                'Шаблон уже изменён другим пользователем. Список обновлён, проверьте данные и повторите.'
+            );
 
-        return new PackageTemplateResource($packageTemplate->load('service:id,name,color'));
+            $current->fill([
+                ...$request->safe()->except(['revision']),
+                'is_active' => $request->boolean('is_active', $current->is_active),
+            ]);
+
+            if ($current->isDirty('service_id')
+                && ClientPackage::withTrashed()->where('package_template_id', $current->id)->exists()) {
+                throw ValidationException::withMessages([
+                    'service_id' => ['Шаблон уже назначен клиентам, его услугу менять нельзя. Отключите его и создайте новый.'],
+                ]);
+            }
+
+            $current->save();
+
+            return $current;
+        }, 3);
+
+        return new PackageTemplateResource($template->load('service:id,name,color'));
     }
 
-    public function destroy(PackageTemplate $packageTemplate): JsonResponse
+    public function destroy(): JsonResponse
     {
-        $packageTemplate->delete();
-
-        return response()->json(['message' => 'Package template deleted']);
+        return response()->json(['message' => 'Удаление шаблонов запрещено. Отключите шаблон, чтобы сохранить историю.'], 409);
     }
 }

@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\DTO\Admin\VisitData;
 use App\Enums\UserRole;
 use App\Models\Client;
+use App\Models\ClientPackage;
 use App\Models\Device;
 use App\Models\Payment;
 use App\Models\Service;
@@ -231,6 +232,51 @@ class VisitRaceTest extends TestCase
         $this->postJson('/api/admin/expenses', $expense)->assertSuccessful();
         $this->assertWorkerCommitted('EXPENSE');
         $this->assertDatabaseCount('expenses', 1);
+    }
+
+    public function test_two_visits_cannot_take_the_same_last_procedure(): void
+    {
+        $package = ClientPackage::query()->create(['client_id' => $this->workerVisit['client_id'], 'name' => 'Pack',
+            'total_procedures' => 5, 'remaining_procedures' => 1, 'purchased_amount' => 0, 'status' => 'ACTIVE']);
+        $deduct = [...$this->workerVisit, 'client_package_id' => $package->id, 'deduct_from_package' => true];
+        $this->startWorker('book', $deduct);
+
+        $this->postJson('/api/admin/visits', [...$deduct, 'starts_at' => '2027-01-15T15:00:00Z'])
+            ->assertUnprocessable()->assertJsonValidationErrors('client_package_id');
+
+        $this->assertOnlyTheWorkerBooked();
+        $this->assertDatabaseCount('package_redemptions', 1);
+        $this->assertDatabaseHas('client_packages', ['id' => $package->id, 'remaining_procedures' => 0, 'status' => 'EXHAUSTED']);
+    }
+
+    public function test_two_connections_assigning_with_the_same_key_save_one_package(): void
+    {
+        $package = $this->package();
+        $this->startWorker('package', $package);
+        $id = $this->postJson('/api/admin/client-packages', $package)->assertSuccessful()->json('data.id');
+        $this->assertWorkerCommitted('ASSIGNED');
+        $this->assertSame($id, ClientPackage::query()->sole()->id);
+    }
+
+    public function test_a_second_administrator_assigning_the_same_package_is_warned(): void
+    {
+        $this->startWorker('package', $this->package());
+        $this->postJson('/api/admin/client-packages', $this->package())
+            ->assertUnprocessable()->assertJsonValidationErrors('allow_duplicate');
+        $this->assertWorkerCommitted('ASSIGNED');
+        $this->assertDatabaseCount('client_packages', 1);
+    }
+
+    private function package(): array
+    {
+        return [
+            'idempotency_key' => (string) Str::uuid(),
+            'client_id' => $this->workerVisit['client_id'],
+            'name' => 'Pack',
+            'total_procedures' => 5,
+            'remaining_procedures' => 5,
+            'purchased_amount' => 100,
+        ];
     }
 
     private function payment(int $visit): array

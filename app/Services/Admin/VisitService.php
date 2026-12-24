@@ -341,6 +341,10 @@ class VisitService
 
     private function syncPackageRedemption(Visit $visit, VisitData $data): void
     {
+        if ($data->deductFromPackage && $this->keepRedemption($visit, $data)) {
+            return;
+        }
+
         $this->revertRedemptionIfExists($visit);
 
         if (! $data->deductFromPackage) {
@@ -382,6 +386,20 @@ class VisitService
             ]);
         }
 
+        if (! $package->covers($data->serviceId)) {
+            throw ValidationException::withMessages([
+                'client_package_id' => ['Пакет куплен на другую услугу. Выберите подходящий пакет или услугу.'],
+            ]);
+        }
+
+        // The same visit sent twice (a lost answer, two tabs) must not take a second procedure. The package is locked.
+        if (PackageRedemption::query()->where('client_package_id', $package->id)
+            ->where('redeemed_at', $data->startsAtUtc)->lockForUpdate()->first(['id']) !== null) {
+            throw ValidationException::withMessages([
+                'client_package_id' => ['По этому пакету уже списана процедура за визит в это же время. Проверьте историю списаний.'],
+            ]);
+        }
+
         $package->remaining_procedures -= 1;
         if ($package->remaining_procedures === 0) {
             $package->status = PackageStatus::EXHAUSTED;
@@ -397,6 +415,31 @@ class VisitService
         ]);
     }
 
+    /**
+     * An edit of a visit that already took a procedure from the same package leaves the balance alone, also when
+     * the package has expired or was canceled since. Another client or service is checked as a new deduction.
+     */
+    private function keepRedemption(Visit $visit, VisitData $data): bool
+    {
+        $redemption = PackageRedemption::query()->where('visit_id', $visit->id)->lockForUpdate()->first();
+
+        if ($redemption === null || $redemption->client_package_id !== $data->clientPackageId) {
+            return false;
+        }
+
+        $package = ClientPackage::withTrashed()->whereKey($redemption->client_package_id)->lockForUpdate()->first();
+
+        if ($package === null
+            || $package->client_id !== $data->clientId
+            || ($visit->wasChanged('service_id') && ! $package->covers($data->serviceId))) {
+            return false;
+        }
+
+        $redemption->update(['redeemed_at' => $data->startsAtUtc]);
+
+        return true;
+    }
+
     private function revertRedemptionIfExists(Visit $visit): void
     {
         $redemption = PackageRedemption::query()
@@ -408,7 +451,7 @@ class VisitService
             return;
         }
 
-        $package = ClientPackage::query()->whereKey($redemption->client_package_id)->lockForUpdate()->first();
+        $package = ClientPackage::withTrashed()->whereKey($redemption->client_package_id)->lockForUpdate()->first();
         if ($package !== null) {
             $package->remaining_procedures = min(
                 $package->total_procedures,

@@ -172,12 +172,22 @@
             </div>
             <div class="col-md-6" v-if="form.deduct_from_package">
               <label class="form-label">Пакет клиента</label>
-              <select v-model.number="form.client_package_id" class="form-select">
+              <select v-model.number="form.client_package_id" class="form-select" required>
                 <option value="">Выберите пакет</option>
+                <option v-if="chargedPackage" :value="chargedPackage.id">
+                  {{ chargedPackage.name }} (уже списан этим визитом)
+                </option>
                 <option v-for="item in filteredPackages" :key="item.id" :value="item.id">
-                  {{ item.name }} ({{ item.remaining_procedures }} осталось)
+                  {{ packageOption(item) }}
                 </option>
               </select>
+              <div v-if="packageHint" class="form-text">{{ packageHint }}</div>
+            </div>
+            <div v-if="form.deduct_from_package && !takesTime" class="col-12">
+              <div class="alert alert-warning py-2 mb-0">
+                Визит не состоялся, но процедура останется списанной. Чтобы вернуть её в пакет, снимите галочку
+                «Списывать из пакета».
+              </div>
             </div>
             <div class="col-12 d-flex gap-2">
               <button class="btn btn-primary" type="submit" :disabled="saving">
@@ -202,7 +212,8 @@
             <li>Длительность берётся из услуги при записи и меняется только при смене услуги.</li>
             <li>Визиты встык разрешены.</li>
             <li>Отменённые визиты и неявки время не занимают.</li>
-            <li>Если включено списание пакета, списывается одна процедура.</li>
+            <li>Если включено списание пакета, списывается одна процедура сразу при сохранении визита.</li>
+            <li>Процедура возвращается в пакет, если снять галочку списания или удалить визит.</li>
             <li>Суммы хранятся как DECIMAL(10,2) в EUR.</li>
           </ul>
         </div>
@@ -220,6 +231,7 @@ import { eventBus, events } from "../services/eventBus";
 import { pushFlash } from "../services/flash";
 import { formatInquiryDate, inquiryPrice, inquiryStatus } from "../services/inquiries";
 import { enumLabel } from "../services/labels";
+import { packageFits, packageTerm } from "../services/packages";
 import { phoneToTelHref } from "../services/phone";
 import { formatSalonDateTime, salonInputToUtcIso, toSalonInput } from "../services/salonTime";
 import { createStaleGuard } from "../services/staleGuard";
@@ -236,7 +248,6 @@ const meta = reactive({
   services: [],
   devices: [],
   masters: [],
-  active_packages: [],
   enums: {
     client_statuses: ["NEW", "ACTIVE", "LOST"],
     visit_statuses: ["SCHEDULED", "ARRIVED", "CANCELED", "NO_SHOW"],
@@ -293,9 +304,70 @@ const visitStatuses = computed(() =>
     : meta.enums.visit_statuses
 );
 
+// Usable packages of the chosen client. The common list in /meta is limited and may miss them.
+const clientPackages = ref([]);
+const packagesState = ref("idle");
+let packagesRequest = 0;
+
+// The package this visit has already taken a procedure from: it may be used up or expired by now.
+const chargedPackage = computed(() => {
+  const visit = savedVisit.value;
+  return visit?.package_redemption &&
+    visit.client_package &&
+    visit.client_id === form.client_id &&
+    visit.service_id === form.service_id
+    ? visit.client_package
+    : null;
+});
+
 const filteredPackages = computed(() =>
-  meta.active_packages.filter((item) => Number(item.client_id) === Number(form.client_id))
+  clientPackages.value.filter(
+    (item) => item.id !== chargedPackage.value?.id && packageFits(item, form.client_id, form.service_id)
+  )
 );
+
+const packageHint = computed(() => {
+  if (!form.client_id) {
+    return "Сначала выберите клиента.";
+  }
+  if (packagesState.value === "failed") {
+    return "Не удалось загрузить пакеты клиента.";
+  }
+  if (chargedPackage.value || filteredPackages.value.length) {
+    return "";
+  }
+  return packagesState.value === "ready"
+    ? "У клиента нет действующего пакета на выбранную услугу."
+    : "Загрузка пакетов…";
+});
+
+const takesTime = computed(() => ["SCHEDULED", "ARRIVED"].includes(form.visit_status));
+
+function packageOption(item) {
+  return `${item.name} (осталось ${item.remaining_procedures}, ${packageTerm(item)})`;
+}
+
+async function loadClientPackages() {
+  const request = ++packagesRequest;
+  clientPackages.value = [];
+  if (!form.deduct_from_package || !form.client_id) {
+    packagesState.value = "idle";
+    return;
+  }
+
+  packagesState.value = "loading";
+  try {
+    const response = await api.get("/client-packages", { client_id: form.client_id, state: "ACTIVE", per_page: 100 });
+    if (request === packagesRequest) {
+      clientPackages.value = response.data || [];
+      packagesState.value = "ready";
+    }
+  } catch {
+    if (request === packagesRequest) {
+      packagesState.value = "failed";
+    }
+  }
+}
 
 const selectedClient = computed(
   () =>
@@ -306,6 +378,14 @@ const selectedClientPhoneLink = computed(() => phoneToTelHref(selectedClient.val
 
 // The visit as it was opened for editing.
 const savedVisit = ref(null);
+watch([() => form.client_id, () => form.deduct_from_package], loadClientPackages);
+// A package of another client or service must not stay selected unseen.
+watch([filteredPackages, chargedPackage], () => {
+  const known = [chargedPackage.value, ...filteredPackages.value].some((item) => item?.id === form.client_package_id);
+  if (form.client_package_id && !known) {
+    form.client_package_id = "";
+  }
+});
 const legacyClient = computed(() => {
   const client = savedVisit.value?.client;
   return client && !meta.clients.some((item) => item.id === client.id) ? client : null;
@@ -404,7 +484,6 @@ async function loadMeta() {
   meta.services = response.services || [];
   meta.devices = response.devices || [];
   meta.masters = response.masters || [];
-  meta.active_packages = response.active_packages || [];
   meta.enums = response.enums || meta.enums;
 }
 
@@ -484,6 +563,22 @@ function handleClientCreated(client, isCurrent) {
   form.client_id = client.id;
 }
 
+// Opened from a client card: that client may be outside the limited list of the form.
+async function selectClient(id, isCurrent) {
+  if (!meta.clients.some((client) => client.id === id)) {
+    try {
+      const { client } = await api.get(`/clients/${id}`, {}, { silent: true });
+      if (!isCurrent() || client.is_archived) {
+        return;
+      }
+      addClients([client]);
+    } catch {
+      return;
+    }
+  }
+  form.client_id = id;
+}
+
 async function loadVisit() {
   const isCurrent = formGuard.capture();
 
@@ -508,7 +603,7 @@ async function loadVisit() {
 
   if (!isEdit.value) {
     if (route.query.client_id) {
-      form.client_id = Number(route.query.client_id);
+      await selectClient(Number(route.query.client_id), isCurrent);
     }
     return;
   }
