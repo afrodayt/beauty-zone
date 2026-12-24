@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { exactClient, duplicatePhoneMessage } from "../../resources/js/admin/utils/clientEditing.js";
+import {
+  exactClient,
+  duplicatePhoneMessage,
+  postSavePhoneWarning,
+} from "../../resources/js/admin/utils/clientEditing.js";
 import { createStaleGuard } from "../../resources/js/admin/services/staleGuard.js";
 
 test("client response must match target and carry revision", () => {
@@ -26,4 +30,12 @@ test("A to B to A client reads and saves remain bound to their opening generatio
 test("shared phones are explicit advisory only", () => {
   assert.equal(duplicatePhoneMessage({ total: 0 }), "");
   assert.match(duplicatePhoneMessage({ total: 2, archived: 1 }), /семейный номер допустим/);
+});
+
+test("late duplicate warning respects authoritative save metadata, even after zero preflight", () => {
+  const response = { meta: { phone_matches: { total: 2, active: 1, archived: 1 } } };
+  assert.ok(postSavePhoneWarning(response, { total: 0 }));
+  assert.ok(postSavePhoneWarning(response, { total: 1, archived: 0 }));
+  assert.equal(postSavePhoneWarning(response, { total: 2, archived: 1 }), "");
+  assert.equal(postSavePhoneWarning({ meta: {} }, null), "");
 });

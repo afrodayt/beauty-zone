@@ -48,7 +48,7 @@ import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
 import { enumLabel } from "../services/labels";
 import { eventBus, events } from "../services/eventBus";
-import { duplicatePhoneMessage } from "../utils/clientEditing";
+import { duplicatePhoneMessage, postSavePhoneWarning } from "../utils/clientEditing";
 import BaseModal from "./BaseModal.vue";
 import ClientStatusBadge from "./ClientStatusBadge.vue";
 
@@ -112,12 +112,13 @@ async function createClient() {
   loading.value = true;
   errorMessage.value = "";
   const draft = { ...form };
+  let confirmedMatches = null;
   try {
-    const matches = await api.get("/clients/phone-matches", { phone: draft.phone }, { silent: true });
+    confirmedMatches = await api.get("/clients/phone-matches", { phone: draft.phone }, { silent: true });
     if (opening !== current || !modalRef.value?.visible) {
       return;
     }
-    const message = duplicatePhoneMessage(matches);
+    const message = duplicatePhoneMessage(confirmedMatches);
     if (message && !window.confirm(message)) {
       return;
     }
@@ -128,6 +129,10 @@ async function createClient() {
     const createdClient = response?.data || response;
     if (opening === current) {
       pushFlash("Клиент создан");
+      const warning = postSavePhoneWarning(response, confirmedMatches);
+      if (warning) {
+        pushFlash(warning, "warning", 7000);
+      }
       emit("created", createdClient, current.context);
       close();
     }

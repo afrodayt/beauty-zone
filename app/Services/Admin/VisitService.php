@@ -9,6 +9,7 @@ use App\Models\Client;
 use App\Models\ClientPackage;
 use App\Models\Device;
 use App\Models\PackageRedemption;
+use App\Models\Payment;
 use App\Models\Service;
 use App\Models\User;
 use App\Models\Visit;
@@ -82,6 +83,12 @@ class VisitService
             $visit = Visit::query()->lockForUpdate()->findOrFail($visit->id);
             abort_if($visit->client_id !== $expectedClientId, 409, 'Клиент визита уже изменён. Откройте актуальный визит.');
             $clientChanged = $visit->client_id !== $data->clientId;
+            // Do not move a financial document or silently split the visit/payment between two clients.
+            if ($clientChanged && Payment::withTrashed()->where('visit_id', $visit->id)->lockForUpdate()->first(['id']) !== null) {
+                throw ValidationException::withMessages([
+                    'client_id' => ['К визиту привязана оплата. Нельзя менять клиента без сверки финансовых документов.'],
+                ]);
+            }
 
             $serviceChanged = $visit->service_id !== $service->id;
             $deviceId = $this->deviceAfterUpdate($visit, $data, $service);

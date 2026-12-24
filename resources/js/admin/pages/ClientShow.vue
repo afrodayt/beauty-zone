@@ -284,7 +284,7 @@ import { enumLabel } from "../services/labels";
 import { phoneToTelHref } from "../services/phone";
 import { formatSalonDateTime } from "../services/salonTime";
 import { createStaleGuard } from "../services/staleGuard";
-import { exactClient, listOf, duplicatePhoneMessage } from "../utils/clientEditing";
+import { exactClient, listOf, duplicatePhoneMessage, postSavePhoneWarning } from "../utils/clientEditing";
 
 const route = useRoute();
 const router = useRouter();
@@ -455,15 +455,20 @@ async function saveClient() {
   const id = clientId.value;
   const current = guard.capture();
   const draft = { ...form };
+  let confirmedMatches = null;
   saving.value = true;
   saveError.value = "";
   try {
     if (draft.phone !== payload.client.phone) {
-      const matches = await api.get("/clients/phone-matches", { phone: draft.phone, exclude_id: id }, { silent: true });
+      confirmedMatches = await api.get(
+        "/clients/phone-matches",
+        { phone: draft.phone, exclude_id: id },
+        { silent: true }
+      );
       if (!current()) {
         return;
       }
-      const message = duplicatePhoneMessage(matches);
+      const message = duplicatePhoneMessage(confirmedMatches);
       if (message && !window.confirm(message)) {
         return;
       }
@@ -483,6 +488,10 @@ async function saveClient() {
     }
     payload.client = client;
     mapClientToForm(client);
+    const warning = postSavePhoneWarning(response, confirmedMatches);
+    if (warning) {
+      pushFlash(warning, "warning", 7000);
+    }
     pushFlash("Клиент обновлен");
   } catch (error) {
     if (current()) {

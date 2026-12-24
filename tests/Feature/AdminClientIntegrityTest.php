@@ -169,6 +169,21 @@ class AdminClientIntegrityTest extends TestCase
         $this->putJson($url, $oldDraft)->assertNotFound();
     }
 
+    public function test_client_cannot_be_reassigned_after_linked_payment_even_if_payment_was_archived(): void
+    {
+        $visit = $this->visit($this->a, '2020-01-15T10:00:00Z', 'ARRIVED');
+        $id = $this->postJson('/api/admin/visits', $visit)->assertOk()->json('data.id');
+        $payment = Payment::query()->create(['client_id' => $this->a->id, 'visit_id' => $id,
+            'amount' => 10, 'payment_method' => 'CASH', 'paid_at' => '2020-01-15 10:00:00']);
+        $moved = [...$visit, 'client_id' => $this->b->id];
+        $this->putJson('/api/admin/visits/'.$id, $moved)->assertUnprocessable()->assertJsonValidationErrors('client_id');
+        $this->putJson('/api/admin/visits/'.$id, [...$visit, 'master_comment' => 'Historical notes'])->assertOk();
+        $payment->delete();
+        $this->putJson('/api/admin/visits/'.$id, $moved)->assertUnprocessable()->assertJsonValidationErrors('client_id');
+        $this->assertDatabaseHas('visits', ['id' => $id, 'client_id' => $this->a->id]);
+        $this->assertDatabaseHas('payments', ['id' => $payment->id, 'client_id' => $this->a->id, 'visit_id' => $id]);
+    }
+
     public function test_history_has_independent_pages_and_client_list_clamps_page_size(): void
     {
         for ($i = 1; $i <= 35; $i++) {

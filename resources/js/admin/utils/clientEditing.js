@@ -21,3 +21,18 @@ export function duplicatePhoneMessage(matches) {
     matches.archived ? ` (в архиве: ${matches.archived})` : ""
   }. Общий семейный номер допустим. Продолжить без объединения карточек?`;
 }
+
+/** Server count is authoritative; another contact can appear between preflight and save. */
+export function postSavePhoneWarning(response, previouslyConfirmed) {
+  const matches = response?.meta?.phone_matches;
+  if (
+    !matches?.total ||
+    (matches.total <= (previouslyConfirmed?.total || 0) &&
+      (matches.archived || 0) <= (previouslyConfirmed?.archived || 0))
+  ) {
+    return "";
+  }
+  return `Карточка сохранена. Найдены другие карточки с этим номером: ${matches.total}${
+    matches.archived ? ` (в архиве: ${matches.archived})` : ""
+  }. Карточки не объединены.`;
+}
