@@ -116,7 +116,7 @@ class ClientController extends Controller
 
     public function update(ClientUpdateRequest $request, Client $client): ClientResource|JsonResponse
     {
-        return DB::transaction(function () use ($request, $client): ClientResource|JsonResponse {
+        $result = DB::transaction(function () use ($request, $client): Client|JsonResponse {
             $current = Client::query()->lockForUpdate()->findOrFail($client->id);
 
             if (! hash_equals($current->profileRevision(), $request->validated('revision'))) {
@@ -131,10 +131,18 @@ class ClientController extends Controller
             ]);
             $current->fill($this->mapClientData($data))->save();
 
-            return (new ClientResource($this->addSummary($current->refresh())))->additional(['meta' => [
-                'phone_matches' => $this->phones->matches($current->phone, $current->id),
-            ]]);
+            return $this->addSummary($current->refresh());
         }, 3);
+
+        if ($result instanceof JsonResponse) {
+            return $result;
+        }
+
+        // Read after commit, not from either updater's earlier transaction snapshot.
+        // If two owners save the same new number, at least the last committer sees the other.
+        return (new ClientResource($result))->additional(['meta' => [
+            'phone_matches' => $this->phones->matches($result->phone, $result->id),
+        ]]);
     }
 
     public function destroy(Client $client): JsonResponse

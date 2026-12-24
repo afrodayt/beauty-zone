@@ -184,6 +184,27 @@ class AdminClientIntegrityTest extends TestCase
         $this->assertDatabaseHas('payments', ['id' => $payment->id, 'client_id' => $this->a->id, 'visit_id' => $id]);
     }
 
+    public function test_update_phone_matches_are_read_after_write_transaction(): void
+    {
+        $baseLevel = \Illuminate\Support\Facades\DB::transactionLevel();
+        $phones = new class extends \App\Services\Admin\ClientPhone
+        {
+            public array $transactionLevels = [];
+
+            public function matches(string $phone, ?int $excludeId = null): array
+            {
+                $this->transactionLevels[] = \Illuminate\Support\Facades\DB::transactionLevel();
+
+                return parent::matches($phone, $excludeId);
+            }
+        };
+        $this->app->instance(\App\Services\Admin\ClientPhone::class, $phones);
+        $url = '/api/admin/clients/'.$this->a->id;
+        $this->putJson($url, $this->profile($this->a, ['phone' => $this->b->phone]))->assertOk()
+            ->assertJsonPath('meta.phone_matches.total', 1);
+        $this->assertSame([$baseLevel], $phones->transactionLevels);
+    }
+
     public function test_history_has_independent_pages_and_client_list_clamps_page_size(): void
     {
         for ($i = 1; $i <= 35; $i++) {
