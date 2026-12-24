@@ -24,6 +24,7 @@ class SiteInquiry extends Model
         'price_id',
         'price_label',
         'price_cents',
+        'regular_price_cents',
         'name',
         'phone',
         'preferred_date',
@@ -37,6 +38,7 @@ class SiteInquiry extends Model
     {
         return [
             'price_cents' => 'int',
+            'regular_price_cents' => 'int',
             'preferred_date' => 'date:Y-m-d',
             'status' => InquiryStatus::class,
             'visit_id' => 'int',

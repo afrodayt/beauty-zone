@@ -151,10 +151,35 @@ class SitePromotionRaceTest extends TestCase
         $this->postJson(self::URL.'/'.$promotion->id.'/disable', ['lock_version' => 1])->assertOk();
         $this->assertWorkerCommitted();
         $this->assertFalse($promotion->refresh()->is_enabled);
-        $this->assertSame(9900, SiteInquiry::query()->sole()->price_cents);
+        $this->assertSnapshot(9900, 12000);
+    }
+
+    public function test_an_inquiry_waits_for_a_regular_price_change_and_saves_both_prices_as_they_are_then(): void
+    {
+        $this->promotion();
+        $this->startWorker('price', ['price_id' => 'test-face', 'set' => ['price_cents' => 13000]]);
+        $this->postJson('/objednavka', $this->inquiry(9900))->assertCreated();
+        $this->assertWorkerCommitted();
+        $this->assertSnapshot(9900, 13000);
+    }
+
+    public function test_the_same_inquiry_sent_twice_at_once_is_saved_once_with_both_prices(): void
+    {
+        $this->promotion();
+        $payload = $this->inquiry(9900);
+        $this->startWorker('inquiry', $payload);
+        $this->postJson('/objednavka', $payload)->assertOk();
+        $this->assertWorkerCommitted();
+        $this->assertSnapshot(9900, 12000);
     }
 
     /* ----- Helpers ----- */
+
+    private function assertSnapshot(int $cents, int $regularCents): void
+    {
+        $inquiry = SiteInquiry::query()->sole();
+        $this->assertSame([$cents, $regularCents], [$inquiry->price_cents, $inquiry->regular_price_cents]);
+    }
 
     private function promotion(): SitePromotion
     {

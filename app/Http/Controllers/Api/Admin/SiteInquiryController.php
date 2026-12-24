@@ -13,6 +13,7 @@ use App\Services\Admin\InquiryService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 
 /**
@@ -37,6 +38,8 @@ class SiteInquiryController extends Controller
                 'service_name',
                 'price_label',
                 'price_cents',
+                // Until its migration has run the list works without it.
+                ...(Schema::hasColumn('site_inquiries', 'regular_price_cents') ? ['regular_price_cents'] : []),
                 'preferred_date',
                 'comment',
                 'status',

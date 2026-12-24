@@ -13,6 +13,7 @@ use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -142,7 +143,8 @@ class SitePromotionPublicTest extends TestCase
             ->assertJsonPath('price', self::REGULAR);
         $this->submit(12050)->assertCreated();
 
-        $this->assertSame([9900, 12050], SiteInquiry::query()->orderBy('id')->pluck('price_cents')->all());
+        // The regular price is kept only next to a promotion price.
+        $this->assertSame([[9900, 12050], [12050, null]], $this->snapshots());
     }
 
     public function test_a_repeated_request_and_its_snapshot_survive_the_end_of_the_promotion(): void
@@ -156,7 +158,48 @@ class SitePromotionPublicTest extends TestCase
         $this->postJson('/objednavka', [...$payload, 'expected_price_cents' => 12050])
             ->assertStatus(409)->assertJsonPath('code', 'idempotency_conflict');
 
-        $this->assertSame(9900, SiteInquiry::query()->sole()->price_cents);
+        // Neither a new regular price nor a deleted promotion changes what was saved.
+        SitePrice::query()->whereKey('test-hifu-face')->update(['price_cents' => 15000]);
+        $promotion->delete();
+        $this->postJson('/objednavka', $payload)->assertOk()->assertJsonPath('inquiry.priceFormatted', "99\u{00A0}€");
+        $this->assertSame([[9900, 12050]], $this->snapshots());
+    }
+
+    public function test_the_regular_price_is_taken_from_the_server_and_not_returned_to_the_visitor(): void
+    {
+        $forged = ['regular_price_cents' => 99999, 'expected_regular_price_cents' => 99999];
+        $this->postJson('/objednavka', [...$this->payload(12050), ...$forged])->assertCreated();
+
+        $this->promotion();
+        $response = $this->postJson('/objednavka', [...$this->payload(9900), ...$forged])->assertCreated();
+        $this->assertSame(['serviceName', 'priceLabel', 'priceFormatted', 'preferredDate'], array_keys($response->json('inquiry')));
+        $this->assertStringNotContainsString('120,50', json_encode($response->json(), JSON_UNESCAPED_UNICODE));
+
+        // A promotion that is not below the regular price does not apply, so there is nothing to keep.
+        SitePrice::query()->whereKey('test-hifu-face')->update(['price_cents' => 9900]);
+        $this->submit(9900)->assertCreated();
+        $this->postJson('/objednavka', [...$this->payload(0), 'price_id' => null, 'expected_price_cents' => null, 'expected_price_label' => null])->assertCreated();
+
+        $this->assertSame([[12050, null], [9900, 12050], [9900, null], [null, null]], $this->snapshots());
+    }
+
+    public function test_the_migration_leaves_earlier_inquiries_as_they_are(): void
+    {
+        $migration = require database_path('migrations/2026_12_24_160000_add_regular_price_to_site_inquiries_table.php');
+        $migration->down();
+        $admin = User::factory()->create(['role' => UserRole::ADMIN->value]);
+
+        // Code deployed before the migration still takes regular inquiries and shows them.
+        $this->submit(12050)->assertCreated();
+        $this->submit(12050)->assertCreated();
+        $this->actingAs($admin)->getJson('/api/admin/site-inquiries')->assertOk()
+            ->assertJsonCount(2, 'data')->assertJsonPath('data.0.regular_price_formatted', null);
+        $before = DB::table('site_inquiries')->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all();
+
+        $migration->up();
+        $after = DB::table('site_inquiries')->orderBy('id')->get()->map(fn (object $row): array => (array) $row);
+        $this->assertSame([null, null], $after->pluck('regular_price_cents')->all());
+        $this->assertEquals($before, $after->map(fn (array $row): array => Arr::except($row, 'regular_price_cents'))->all());
     }
 
     /**
@@ -198,6 +241,15 @@ class SitePromotionPublicTest extends TestCase
     }
 
     /* ----- Helpers ----- */
+
+    /**
+     * @return list<array{?int, ?int}>
+     */
+    private function snapshots(): array
+    {
+        return SiteInquiry::query()->orderBy('id')->get()
+            ->map(static fn (SiteInquiry $inquiry): array => [$inquiry->price_cents, $inquiry->regular_price_cents])->all();
+    }
 
     /**
      * @param  array<string, mixed>  $overrides

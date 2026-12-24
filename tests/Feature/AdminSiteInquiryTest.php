@@ -73,12 +73,32 @@ class AdminSiteInquiryTest extends TestCase
         $response = $this->actingAs($this->user(UserRole::ADMIN))->getJson(self::URL)->assertOk();
 
         $this->assertSame(
-            ['id', 'name', 'phone', 'service_name', 'price_label', 'price_formatted', 'preferred_date', 'comment', 'status', 'visit', 'created_at'],
+            ['id', 'name', 'phone', 'service_name', 'price_label', 'price_formatted', 'regular_price_formatted', 'preferred_date', 'comment', 'status', 'visit', 'created_at'],
             array_keys($response->json('data.0'))
         );
         $this->assertStringNotContainsString('idempotency', $response->getContent());
         $this->assertStringNotContainsString('request_hash', $response->getContent());
         $this->assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
+    }
+
+    public function test_a_promotion_is_shown_only_from_the_saved_regular_price(): void
+    {
+        $promoted = $this->inquiry(['price_cents' => 9640, 'regular_price_cents' => 12050]);
+        // The same amount without the snapshot: older inquiry, nothing is guessed from the price list (120,50 €).
+        $older = $this->inquiry(['price_cents' => 9640]);
+        $admin = $this->user(UserRole::ADMIN);
+
+        $this->actingAs($admin)->getJson(self::URL)->assertOk()
+            ->assertJsonPath('data.0.id', $older->id)
+            ->assertJsonPath('data.0.regular_price_formatted', null)
+            ->assertJsonPath('data.1.price_formatted', "96,40\u{00A0}€")
+            ->assertJsonPath('data.1.regular_price_formatted', "120,50\u{00A0}€");
+        $this->getJson(self::URL.'/'.$promoted->id)->assertOk()
+            ->assertJsonPath('data.regular_price_formatted', "120,50\u{00A0}€")
+            ->assertJsonPath('draft.price', 96.4);
+
+        $this->actingAs($this->user(UserRole::MASTER))->getJson(self::URL)->assertForbidden();
+        $this->getJson(self::URL.'/'.$promoted->id)->assertForbidden();
     }
 
     public function test_the_price_is_empty_when_none_was_saved(): void

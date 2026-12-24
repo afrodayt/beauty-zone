@@ -18,7 +18,8 @@ use Illuminate\Validation\ValidationException;
  * Service and price are checked against the server catalog; the amount and the item label the
  * visitor saw must match the current ones, otherwise nothing is saved and the current item is returned.
  * The current amount is the promotion price while a promotion applies: its start, end or change has to be
- * confirmed like any other price change. The saved amount is a snapshot and never follows later changes.
+ * confirmed like any other price change. The saved amount, with the regular price of a promoted item next to it,
+ * is a snapshot and never follows later changes.
  *
  * No notification, payment or confirmed appointment is created here.
  */
@@ -101,6 +102,8 @@ final class SiteInquiryService
                     'price_id' => $price['id'] ?? null,
                     'price_label' => $price['label'] ?? null,
                     'price_cents' => $price['price_cents'] ?? null,
+                    // From the same locked read as the amount, never from the browser; only with a promotion.
+                    ...(($price['promotion_ends_on'] ?? null) === null ? [] : ['regular_price_cents' => $price['regular_price_cents']]),
                     'name' => $data['name'],
                     'phone' => $data['phone'],
                     'preferred_date' => $data['preferred_date'],

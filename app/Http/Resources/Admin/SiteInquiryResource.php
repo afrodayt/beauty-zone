@@ -28,6 +28,10 @@ class SiteInquiryResource extends JsonResource
             'price_formatted' => $this->price_cents === null
                 ? null
                 : ServiceCatalog::formatEuroCents($this->price_cents),
+            // Only what was saved with the inquiry: set means its price was a promotion price.
+            'regular_price_formatted' => $this->regular_price_cents === null
+                ? null
+                : ServiceCatalog::formatEuroCents($this->regular_price_cents),
             'preferred_date' => $this->preferred_date?->toDateString(),
             'comment' => $this->comment,
             'status' => $this->status->value,

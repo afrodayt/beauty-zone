@@ -11,8 +11,11 @@ export function inquiryStatus(value) {
 }
 
 // The confirmed snapshot of the Cenník item: every public price is a starting price, shown to the client as "od …".
-export function inquiryPrice({ price_label: label, price_formatted: price }) {
-  return [label, price && `od\u00A0${price}`].filter(Boolean).join(" — ");
+// The regular price is there only if it was saved with the inquiry, i.e. the client confirmed a promotion price.
+export function inquiryPrice({ price_label: label, price_formatted: price, regular_price_formatted: regular }) {
+  const amount = regular ? `Акция: от\u00A0${price}, обычная от\u00A0${regular}` : price && `od\u00A0${price}`;
+
+  return [label, amount].filter(Boolean).join(" — ");
 }
 
 // A calendar date without time ("YYYY-MM-DD"): shown as is, no time zone shift.

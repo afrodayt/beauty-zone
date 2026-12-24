@@ -20,6 +20,10 @@ test("every inquiry status has its Russian label", () => {
 test("the confirmed price is shown as the starting price the client saw", () => {
   assert.equal(inquiryPrice({ price_label: "Tvár", price_formatted: "96,40\u00A0€" }), "Tvár — od\u00A096,40\u00A0€");
   assert.equal(inquiryPrice({ price_label: null, price_formatted: null }), "");
+  assert.equal(
+    inquiryPrice({ price_label: "Tvár", price_formatted: "96,40\u00A0€", regular_price_formatted: "120,50\u00A0€" }),
+    "Tvár — Акция: от\u00A096,40\u00A0€, обычная от\u00A0120,50\u00A0€"
+  );
 });
 
 test("the preferred date is shown without a time zone shift", () => {
