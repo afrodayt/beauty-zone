@@ -183,7 +183,7 @@ import ClientDeleteModal from "../components/ClientDeleteModal.vue";
 import ClientEditModal from "../components/ClientEditModal.vue";
 import ClientStatusBadge from "../components/ClientStatusBadge.vue";
 import { api } from "../services/api";
-import { cohorts, acquisitionSources, acquisitionLabel } from "../utils/clientAcquisition";
+import { cohorts, acquisitionSources, acquisitionLabel, clientListFilters } from "../utils/clientAcquisition";
 import { pushFlash } from "../services/flash";
 import { eventBus, events } from "../services/eventBus";
 import { enumLabel } from "../services/labels";
@@ -221,10 +221,7 @@ async function loadClients(page = 1) {
   const request = ++listGeneration;
   loading.value = true;
   try {
-    const payload = await api.get("/clients", {
-      ...filters,
-      page,
-    });
+    const payload = await api.get("/clients", clientListFilters(isAdmin, filters, page));
     if (request === listGeneration) {
       clients.value = payload.data || [];
       meta.value = payload.meta || meta.value;

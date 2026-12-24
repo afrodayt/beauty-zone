@@ -20,7 +20,7 @@
             <td>#{{ item.id }}</td>
             <td>{{ formatSalonDateTime(item.created_at) }}</td>
             <td>
-              <RouterLink v-if="!item.visit_deleted" :to="`/visits/${item.visit_id}/edit`">
+              <RouterLink v-if="paginated && !item.visit_deleted" :to="`/visits/${item.visit_id}/edit`">
                 #{{ item.visit_id }}
               </RouterLink>
               <span v-else>#{{ item.visit_id }}</span>
@@ -32,6 +32,9 @@
       </table>
     </div>
     <p v-else class="small text-secondary mb-2">Нет явно связанных заявок.</p>
+    <small v-if="!paginated && items.length" class="d-block text-secondary mb-2">
+      Открыть связанный визит можно в полной карточке клиента.
+    </small>
     <div
       v-if="meta?.last_page > 1 && paginated"
       class="d-flex flex-wrap justify-content-between align-items-center gap-2">

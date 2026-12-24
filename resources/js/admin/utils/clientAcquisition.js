@@ -18,3 +18,10 @@ export function acquisitionDraft(isAdmin, client = {}) {
   // MASTER requests must omit fields completely, including null values.
   return isAdmin ? { cohort: client.cohort ?? null, acquisition_source: client.acquisition_source ?? null } : {};
 }
+
+export function clientListFilters(isAdmin, filters, page) {
+  const ordinary = { search: filters.search, status: filters.status, page };
+  return isAdmin
+    ? { ...ordinary, archive: filters.archive, cohort: filters.cohort, acquisition_source: filters.acquisition_source }
+    : ordinary;
+}
