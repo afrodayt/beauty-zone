@@ -47,7 +47,7 @@ class AdminCalendarResourcesTest extends TestCase
     {
         parent::setUp();
 
-        $this->actingAs(User::factory()->create());
+        $this->actingAs(User::factory()->create(['role' => UserRole::ADMIN]));
         $this->client = Client::query()->create([
             'full_name' => 'Synthetic Client',
             'phone' => '+421000000100',

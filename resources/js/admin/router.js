@@ -10,6 +10,7 @@ import Stats from "./pages/Stats.vue";
 import Finance from "./pages/Finance.vue";
 import Users from "./pages/Users.vue";
 import SiteInquiries from "./pages/SiteInquiries.vue";
+import OperationalServices from "./pages/OperationalServices.vue";
 import SitePrices from "./pages/SitePrices.vue";
 
 export function createRouter() {
@@ -36,6 +37,12 @@ export function createRouter() {
           { path: "/users", name: "users", component: Users, meta: { breadcrumb: "Пользователи" } },
           { path: "/inquiries", name: "inquiries", component: SiteInquiries, meta: { breadcrumb: "Заявки" } },
           { path: "/prices", name: "site-prices", component: SitePrices, meta: { breadcrumb: "Услуги и цены" } },
+          {
+            path: "/services",
+            name: "operational-services",
+            component: OperationalServices,
+            meta: { breadcrumb: "Справочник услуг" },
+          },
           { path: "/stats", name: "stats", component: Stats, meta: { breadcrumb: "Отчеты" } },
           { path: "/finance", name: "finance", component: Finance, meta: { breadcrumb: "Финансы" } },
         ],

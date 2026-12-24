@@ -84,7 +84,7 @@
                     :value="service.required_device_id ?? ''"
                     class="form-select form-select-sm"
                     :aria-label="`Аппарат для услуги ${service.name}`"
-                    :disabled="savingServiceId !== null"
+                    :disabled="!isAdmin || savingServiceId !== null"
                     @change="saveRequiredDevice(service, $event.target.value)">
                     <option value="">Не требуется</option>
                     <option v-for="item in devices" :key="item.id" :value="item.id">{{ item.name }}</option>
@@ -107,6 +107,7 @@ import { onMounted, reactive, ref } from "vue";
 import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
 
+const isAdmin = (window.__ADMIN_USER__ || {}).role === "ADMIN";
 const devices = ref([]);
 const services = ref([]);
 const savingServiceId = ref(null);

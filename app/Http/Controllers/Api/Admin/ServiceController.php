@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Admin;
 
+use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ServiceRequiredDeviceRequest;
 use App\Http\Requests\Admin\ServiceStoreRequest;
@@ -24,7 +25,15 @@ class ServiceController extends Controller
             ->orderBy('name')
             ->paginate((int) $request->integer('per_page', 50));
 
-        return ServiceResource::collection($services);
+        return ServiceResource::collection($services)->additional([
+            'meta' => [
+                'public_services' => array_map(static fn (array $service): array => [
+                    'id' => $service['id'],
+                    'name' => $service['name'],
+                ], config('site_catalog.services', [])),
+                'max_duration_minutes' => Service::MAX_DURATION_MINUTES,
+            ],
+        ]);
     }
 
     public function store(ServiceStoreRequest $request): ServiceResource
@@ -32,6 +41,7 @@ class ServiceController extends Controller
         $service = $this->requiredDevices->createService([
             ...$request->validated(),
             'is_active' => $request->boolean('is_active', true),
+            'color' => $request->validated('color') ?? '#0d6efd',
         ]);
 
         return new ServiceResource($service);
@@ -47,8 +57,10 @@ class ServiceController extends Controller
         $service->fill([
             ...$request->validated(),
             'is_active' => $request->boolean('is_active', $service->is_active),
+            'color' => $request->validated('color') ?? $service->color,
         ]);
         $service->save();
+        $service->refresh();
 
         return new ServiceResource($service);
     }
@@ -66,8 +78,9 @@ class ServiceController extends Controller
         ]);
     }
 
-    public function destroy(Service $service): JsonResponse
+    public function destroy(Request $request, Service $service): JsonResponse
     {
+        abort_unless($request->user()?->role === UserRole::ADMIN, 403);
         $service->delete();
 
         return response()->json(['message' => 'Service deleted']);
