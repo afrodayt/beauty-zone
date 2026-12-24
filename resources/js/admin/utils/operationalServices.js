@@ -16,6 +16,16 @@ export function operationalPayload(form) {
   };
 }
 
+// The revision is captured when the ordinary form opens, never from a separate apparatus response.
+export function operationalUpdatePayload(form, originalRevision) {
+  return { ...operationalPayload(form), revision: originalRevision };
+}
+
+// Ordinary form saves and reloads can refresh the saved apparatus, but not a pending separate selection.
+export function deviceDraftAfterOperationalRefresh(previousCurrent, previousDraft, nextCurrent) {
+  return previousDraft === previousCurrent ? nextCurrent : previousDraft;
+}
+
 export function isInternalCode(code, publicServices) {
   return /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code) && !publicServices.some((service) => service.id === code);
 }

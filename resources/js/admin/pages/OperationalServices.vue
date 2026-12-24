@@ -28,7 +28,11 @@
               <option value="all">Все</option>
               <option value="active">Активные</option>
               <option value="inactive">Отключённые</option>
+              <option value="retired">Архив</option>
             </select>
+          </div>
+          <div v-if="services.some((service) => service.is_retired)" class="card-body small text-secondary py-2">
+            Архивные услуги сохраняют прежние коды и историю. Восстановление возвращает услугу в отключённом состоянии.
           </div>
           <div v-if="filteredServices.length" class="table-responsive">
             <table class="table align-middle mb-0">
@@ -58,12 +62,21 @@
                   <td>{{ Number(service.base_price).toFixed(2) }}</td>
                   <td>{{ deviceName(service.required_device_id) }}</td>
                   <td>
-                    <span class="badge" :class="service.is_active ? 'text-bg-success' : 'text-bg-secondary'">
-                      {{ service.is_active ? "Активна" : "Отключена" }}
+                    <span
+                      class="badge"
+                      :class="service.is_active && !service.is_retired ? 'text-bg-success' : 'text-bg-secondary'">
+                      {{ service.is_retired ? "Архив" : service.is_active ? "Активна" : "Отключена" }}
                     </span>
                   </td>
                   <td>
-                    <button class="btn btn-outline-primary btn-sm" :disabled="busy" @click="startEdit(service)">
+                    <button
+                      v-if="service.is_retired"
+                      class="btn btn-outline-secondary btn-sm"
+                      :disabled="busy"
+                      @click="restoreService(service)">
+                      Восстановить
+                    </button>
+                    <button v-else class="btn btn-outline-primary btn-sm" :disabled="busy" @click="startEdit(service)">
                       Изменить
                     </button>
                   </td>
@@ -168,8 +181,18 @@
                     Базовая цена и длительность применяются к новым визитам. Отключение убирает услугу из выбора новых
                     визитов; существующие записи сохраняются.
                   </p>
-                  <div v-if="saveError" class="alert alert-danger py-2" role="alert">{{ saveError }}</div>
-                  <button type="submit" class="btn btn-success me-2" :disabled="busy">
+                  <div v-if="saveError" class="alert alert-danger py-2" role="alert">
+                    {{ saveError }}
+                    <button
+                      v-if="conflict"
+                      type="button"
+                      class="btn btn-sm btn-outline-danger d-block mt-2"
+                      :disabled="busy"
+                      @click="reloadConflictedService">
+                      Загрузить актуальную версию (сбросить правки услуги)
+                    </button>
+                  </div>
+                  <button type="submit" class="btn btn-success me-2" :disabled="busy || !!conflict">
                     {{ saving ? "Сохранение…" : "Сохранить" }}
                   </button>
                   <button type="button" class="btn btn-outline-secondary" @click="closeForm">Закрыть</button>
@@ -219,9 +242,11 @@ import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
 import {
   availablePublicServices,
+  deviceDraftAfterOperationalRefresh,
   INTERNAL_SERVICE,
   isInternalCode,
   operationalPayload,
+  operationalUpdatePayload,
 } from "../utils/operationalServices";
 
 const isAdmin = (window.__ADMIN_USER__ || {}).role === "ADMIN";
@@ -233,16 +258,23 @@ const loading = ref(false);
 const loadError = ref("");
 const saving = ref(false);
 const savingDevice = ref(false);
-const busy = computed(() => saving.value || savingDevice.value);
+const restoring = ref(false);
+const busy = computed(() => saving.value || savingDevice.value || restoring.value);
 const statusFilter = ref("all");
 const filteredServices = computed(() =>
   statusFilter.value === "all"
     ? services.value
-    : services.value.filter((service) => service.is_active === (statusFilter.value === "active"))
+    : services.value.filter((service) =>
+        statusFilter.value === "retired"
+          ? service.is_retired
+          : !service.is_retired && service.is_active === (statusFilter.value === "active")
+      )
 );
 const unassignedPublicServices = computed(() => availablePublicServices(publicServices.value, services.value));
 const formOpen = ref(false);
 const editingId = ref(null);
+const originalRevision = ref(null);
+const conflict = ref(null);
 const codeChoice = ref("");
 const form = reactive({});
 const errors = ref({});
@@ -258,11 +290,11 @@ function siteName(code) {
   return publicServices.value.find((service) => service.id === code)?.name;
 }
 
-async function allPages(url) {
-  const first = await api.get(url, { per_page: 100 }, { silent: true });
+async function allPages(url, params = {}) {
+  const first = await api.get(url, { ...params, per_page: 100 }, { silent: true });
   const result = [...first.data];
   for (let page = 2; page <= first.meta.last_page; page++) {
-    const next = await api.get(url, { per_page: 100, page }, { silent: true });
+    const next = await api.get(url, { ...params, per_page: 100, page }, { silent: true });
     result.push(...next.data);
   }
   return { data: result, meta: first.meta };
@@ -271,7 +303,10 @@ async function load() {
   loading.value = true;
   loadError.value = "";
   try {
-    const [serviceData, deviceData] = await Promise.all([allPages("/services"), allPages("/devices")]);
+    const [serviceData, deviceData] = await Promise.all([
+      allPages("/services", { include_retired: 1 }),
+      allPages("/devices"),
+    ]);
     services.value = serviceData.data;
     devices.value = deviceData.data;
     publicServices.value = serviceData.meta.public_services || [];
@@ -285,11 +320,13 @@ async function load() {
 function resetErrors() {
   errors.value = {};
   saveError.value = "";
+  conflict.value = null;
   deviceError.value = "";
 }
 function startCreate() {
   resetErrors();
   editingId.value = null;
+  originalRevision.value = null;
   codeChoice.value = "";
   Object.assign(form, { code: "", name: "", color: "#b68648", duration_minutes: 60, base_price: 0, is_active: true });
   formOpen.value = true;
@@ -301,14 +338,19 @@ function selectCode() {
   }
   errors.value = {};
 }
-function startEdit(service) {
+function startEdit(service, preserveDeviceDraft = false) {
+  const nextDeviceDraft =
+    preserveDeviceDraft && service.id === editingId.value
+      ? deviceDraftAfterOperationalRefresh(currentDeviceId.value, deviceDraft.value, service.required_device_id)
+      : service.required_device_id;
   resetErrors();
   editingId.value = service.id;
+  originalRevision.value = service.revision;
   codeChoice.value = service.code;
   Object.assign(form, operationalPayload(service));
   // Existing custom/null colors are preserved unless the administrator changes them.
   currentDeviceId.value = service.required_device_id;
-  deviceDraft.value = service.required_device_id;
+  deviceDraft.value = nextDeviceDraft;
   formOpen.value = true;
 }
 function closeForm() {
@@ -318,6 +360,7 @@ function closeForm() {
   resetErrors();
   formOpen.value = false;
   editingId.value = null;
+  originalRevision.value = null;
 }
 function applyRow(data) {
   services.value = [...services.value.filter((service) => service.id !== data.id), data].sort((a, b) =>
@@ -325,7 +368,7 @@ function applyRow(data) {
   );
 }
 async function saveService() {
-  if (busy.value) {
+  if (busy.value || conflict.value) {
     return;
   }
   errors.value = {};
@@ -336,20 +379,70 @@ async function saveService() {
   }
   saving.value = true;
   try {
-    const payload = operationalPayload(form);
     const response = editingId.value
-      ? await api.patch(`/services/${editingId.value}`, payload, { silent: true })
-      : await api.post("/services", payload, { silent: true });
+      ? await api.patch(`/services/${editingId.value}`, operationalUpdatePayload(form, originalRevision.value), {
+          silent: true,
+        })
+      : await api.post("/services", operationalPayload(form), { silent: true });
     applyRow(response.data);
-    startEdit(response.data);
+    startEdit(response.data, true);
     pushFlash("Услуга сохранена");
   } catch (error) {
+    if (error.response?.status === 409 && error.response.data?.data) {
+      // Keep every unsaved field and the old revision until an explicit reload.
+      conflict.value = error.response.data.data;
+      applyRow(conflict.value);
+      deviceDraft.value = deviceDraftAfterOperationalRefresh(
+        currentDeviceId.value,
+        deviceDraft.value,
+        conflict.value.required_device_id
+      );
+      currentDeviceId.value = conflict.value.required_device_id;
+      saveError.value = "Услуга уже изменена другим пользователем. Ваши правки пока сохранены в форме.";
+      return;
+    }
     errors.value = error.response?.data?.errors || {};
     saveError.value = Object.keys(errors.value).length
       ? "Проверьте поля формы."
       : "Не удалось сохранить услугу. Повторите попытку.";
   } finally {
     saving.value = false;
+  }
+}
+async function reloadConflictedService() {
+  if (!conflict.value || busy.value) {
+    return;
+  }
+  saving.value = true;
+  try {
+    const { data } = await api.get(`/services/${editingId.value}`, {}, { silent: true });
+    applyRow(data);
+    startEdit(data, true);
+    pushFlash("Актуальная версия услуги загружена");
+  } catch {
+    saveError.value = "Не удалось загрузить актуальную версию. Ваши правки остались в форме.";
+  } finally {
+    saving.value = false;
+  }
+}
+async function restoreService(service) {
+  if (busy.value || !service.is_retired) {
+    return;
+  }
+  restoring.value = true;
+  try {
+    const { data, meta } = await api.post(`/services/${service.id}/restore`, {}, { silent: true });
+    applyRow(data);
+    statusFilter.value = "all";
+    startEdit(data);
+    pushFlash("Услуга восстановлена. Проверьте её настройки и статус.");
+    if (meta.cleared_unavailable_device) {
+      pushFlash("Недоступный аппарат отвязан. Проверьте необходимость аппарата перед включением услуги.", "warning", 0);
+    }
+  } catch {
+    pushFlash("Не удалось восстановить услугу.", "danger");
+  } finally {
+    restoring.value = false;
   }
 }
 async function saveDevice() {

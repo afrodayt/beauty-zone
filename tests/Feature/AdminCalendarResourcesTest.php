@@ -331,17 +331,19 @@ class AdminCalendarResourcesTest extends TestCase
 
     public function test_required_device_is_changed_only_by_its_own_endpoint(): void
     {
+        $originalRevision = $this->getJson("/api/admin/services/{$this->brows->id}")->assertOk()->json('data.revision');
         $this->requireDevice($this->brows, $this->laserDevice->id)
             ->assertOk()
             ->assertJsonPath('data.required_device_id', $this->laserDevice->id)
-            ->assertJsonPath('data.duration_minutes', 45);
+            ->assertJsonPath('data.duration_minutes', 45)
+            ->assertJsonPath('data.revision', $originalRevision);
 
         $services = collect($this->getJson('/api/admin/meta')->assertOk()->json('services'));
         $this->assertSame($this->laserDevice->id, $services->firstWhere('id', $this->brows->id)['required_device_id']);
 
         // A full save from a stale form does not undo the assignment.
         $stale = [
-            'name' => 'Brows', 'code' => 'brows', 'duration_minutes' => 45, 'base_price' => 0, 'required_device_id' => null,
+            'name' => 'Brows', 'code' => 'brows', 'duration_minutes' => 45, 'base_price' => 0, 'required_device_id' => null, 'revision' => $originalRevision,
         ];
         $this->putJson("/api/admin/services/{$this->brows->id}", $stale)
             ->assertOk()

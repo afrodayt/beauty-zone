@@ -38,6 +38,14 @@ class AdminOperationalServicesTest extends TestCase
         ];
     }
 
+    private function savePayload(int $id, array $overrides = []): array
+    {
+        return $this->payload([
+            'revision' => $this->getJson(self::URL.'/'.$id)->assertOk()->json('data.revision'),
+            ...$overrides,
+        ]);
+    }
+
     public function test_admin_catalog_creation_edit_link_and_stable_code(): void
     {
         $this->getJson(self::URL)
@@ -51,10 +59,10 @@ class AdminOperationalServicesTest extends TestCase
         $this->postJson(self::URL, $this->payload())->assertUnprocessable()->assertJsonValidationErrors('code');
         $this->postJson(self::URL, $this->payload(['code' => 'INVALID CODE']))
             ->assertUnprocessable()->assertJsonValidationErrors('code');
-        $this->patchJson(self::URL.'/'.$id, $this->payload(['code' => 'changed']))
+        $this->patchJson(self::URL.'/'.$id, $this->savePayload($id, ['code' => 'changed']))
             ->assertUnprocessable()->assertJsonValidationErrors('code');
 
-        $this->patchJson(self::URL.'/'.$id, $this->payload(['name' => 'Edited laser', 'duration_minutes' => 90]))
+        $this->patchJson(self::URL.'/'.$id, $this->savePayload($id, ['name' => 'Edited laser', 'duration_minutes' => 90]))
             ->assertOk()->assertJsonPath('data.name', 'Edited laser')->assertJsonPath('data.duration_minutes', 90);
 
         $this->postJson(self::URL, $this->payload(['code' => 'internal-only', 'duration_minutes' => 5, 'base_price' => 0]))
@@ -77,11 +85,93 @@ class AdminOperationalServicesTest extends TestCase
         $this->getJson('/api/admin/site-inquiries/'.$inquiry->id)
             ->assertOk()->assertJsonPath('draft.service_id', $id)->assertJsonPath('draft.price', 15);
 
-        $this->patchJson(self::URL.'/'.$id, $this->payload(['is_active' => false]))->assertOk();
+        $this->patchJson(self::URL.'/'.$id, $this->savePayload($id, ['is_active' => false]))->assertOk();
         $this->getJson('/api/admin/site-inquiries/'.$inquiry->id)->assertOk()->assertJsonPath('draft.service_id', null);
         $this->getJson(self::URL.'?active=0')->assertOk()->assertJsonCount(1, 'data');
         $this->getJson('/api/admin/meta')->assertOk()->assertJsonCount(1, 'services');
-        $this->patchJson(self::URL.'/'.$id, $this->payload())->assertOk()->assertJsonPath('data.is_active', true);
+        $this->patchJson(self::URL.'/'.$id, $this->savePayload($id))->assertOk()->assertJsonPath('data.is_active', true);
+    }
+
+    public function test_concurrent_operational_edits_return_conflict_even_after_apparatus_assignment(): void
+    {
+        $created = $this->postJson(self::URL, $this->payload())->assertCreated()->json('data');
+        $id = $created['id'];
+        $original = $created['revision'];
+        $device = Device::query()->create(['name' => 'Synthetic device', 'cost' => 0]);
+
+        // No timestamp granularity dependency. Both edits happen without waiting for the clock.
+        $this->patchJson(self::URL.'/'.$id, $this->payload(['duration_minutes' => 75]))
+            ->assertUnprocessable()->assertJsonValidationErrors('revision');
+        $latest = $this->patchJson(self::URL.'/'.$id, $this->payload([
+            'revision' => $original, 'base_price' => 45, 'name' => 'Other administrator', 'is_active' => false,
+        ]))->assertOk()->json('data');
+        $this->assertNotSame($original, $latest['revision']);
+
+        // The apparatus response shows the current record but the earlier form retains its original revision.
+        $this->patchJson(self::URL.'/'.$id.'/required-device', ['required_device_id' => $device->id])
+            ->assertOk()->assertJsonPath('data.revision', $latest['revision']);
+
+        $staleForm = $this->payload(['revision' => $original, 'duration_minutes' => 75]);
+        foreach (['PATCH', 'PUT'] as $method) {
+            $this->json($method, self::URL.'/'.$id, $staleForm)
+                ->assertConflict()
+                ->assertJsonPath('data.revision', $latest['revision'])
+                ->assertJsonPath('data.base_price', 45)
+                ->assertJsonPath('data.name', 'Other administrator')
+                ->assertJsonPath('data.is_active', false)
+                ->assertJsonPath('data.duration_minutes', 60)
+                ->assertJsonPath('data.required_device_id', $device->id);
+        }
+
+        // After explicitly opening the latest version, the requested duration can be applied without losing B's changes.
+        $this->patchJson(self::URL.'/'.$id, [
+            ...$latest, 'duration_minutes' => 75, 'required_device_id' => null,
+        ])->assertOk()->assertJsonPath('data.duration_minutes', 75)
+            ->assertJsonPath('data.base_price', 45)->assertJsonPath('data.is_active', false)
+            ->assertJsonPath('data.required_device_id', $device->id);
+    }
+
+    public function test_legacy_retired_codes_are_visible_only_on_admin_request_and_restorable_without_recreating(): void
+    {
+        $created = $this->postJson(self::URL, $this->payload())->assertCreated()->json('data');
+        $id = $created['id'];
+        $device = Device::query()->create(['name' => 'Old apparatus', 'cost' => 0]);
+        $service = Service::query()->findOrFail($id);
+        $service->update(['required_device_id' => $device->id]);
+        $client = Client::query()->create(['full_name' => 'Synthetic legacy client', 'phone' => '+421000000003', 'status' => 'ACTIVE']);
+        $visitId = $this->postJson('/api/admin/visits', [
+            'client_id' => $client->id, 'service_id' => $id,
+            'zone' => 'Legacy zone', 'starts_at' => '2027-01-21T10:00:00+01:00',
+            'price' => 17.50, 'payment_method' => 'CASH', 'visit_status' => 'SCHEDULED',
+        ])->assertOk()->json('data.id');
+        // Simulate pre-existing historical data, not a permitted API deletion.
+        $service->delete();
+        $device->delete();
+
+        $this->getJson(self::URL)->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson(self::URL.'?include_retired=1')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.is_retired', true)->assertJsonPath('data.0.code', 'laser-epilation');
+        $this->postJson(self::URL, $this->payload())->assertUnprocessable()->assertJsonValidationErrors('code');
+
+        $this->actingAs(User::factory()->create(['role' => UserRole::MASTER]));
+        $this->getJson(self::URL.'?include_retired=1')->assertOk()->assertJsonCount(0, 'data');
+        $this->postJson(self::URL.'/'.$id.'/restore')->assertForbidden();
+
+        $this->actingAs(User::factory()->create(['role' => UserRole::ADMIN]));
+        $this->postJson(self::URL.'/'.$id.'/restore')->assertOk()->assertJsonPath('data.id', $id)
+            ->assertJsonPath('data.is_retired', false)->assertJsonPath('data.is_active', false)
+            ->assertJsonPath('data.required_device_id', null)->assertJsonPath('meta.cleared_unavailable_device', true);
+        $this->assertDatabaseCount('services', 1);
+        $visit = Visit::query()->findOrFail($visitId);
+        $this->assertSame($id, $visit->service_id);
+        $this->assertSame($device->id, $visit->device_id);
+        $this->assertSame(60, $visit->duration_minutes);
+        $this->assertSame(17.50, (float) $visit->price);
+        $this->getJson('/api/admin/meta')->assertOk()->assertJsonCount(0, 'services');
+        $this->deleteJson(self::URL.'/'.$id)->assertConflict();
+        $this->assertDatabaseHas('services', ['id' => $id, 'deleted_at' => null, 'is_active' => false]);
+        $this->patchJson(self::URL.'/'.$id, $this->savePayload($id))->assertOk()->assertJsonPath('data.is_active', true);
+        $this->postJson(self::URL.'/'.$id.'/restore')->assertOk()->assertJsonPath('data.is_active', true);
     }
 
     public function test_master_can_read_but_not_mutate_operational_services(): void
@@ -92,7 +182,7 @@ class AdminOperationalServicesTest extends TestCase
         $this->getJson(self::URL.'/'.$id)->assertOk();
         $this->getJson('/api/admin/meta')->assertOk()->assertJsonPath('services.0.id', $id);
         $this->postJson(self::URL, $this->payload(['code' => 'internal']))->assertForbidden();
-        $this->patchJson(self::URL.'/'.$id, $this->payload(['name' => 'Changed']))->assertForbidden();
+        $this->patchJson(self::URL.'/'.$id, $this->savePayload($id, ['name' => 'Changed']))->assertForbidden();
         $this->patchJson(self::URL.'/'.$id.'/required-device', ['required_device_id' => null])->assertForbidden();
         $this->deleteJson(self::URL.'/'.$id)->assertForbidden();
         $this->assertDatabaseHas('services', ['id' => $id, 'name' => 'Synthetic laser', 'deleted_at' => null]);
@@ -115,7 +205,7 @@ class AdminOperationalServicesTest extends TestCase
         ];
         $visitId = $this->postJson('/api/admin/visits', $visitData)->assertOk()->json('data.id');
 
-        $this->patchJson(self::URL.'/'.$id, $this->payload([
+        $this->patchJson(self::URL.'/'.$id, $this->savePayload($id, [
             'duration_minutes' => 90,
             'base_price' => 45,
             'required_device_id' => null,
@@ -133,7 +223,7 @@ class AdminOperationalServicesTest extends TestCase
         $this->postJson('/api/admin/calendar/quick-visit', [...$visitData, 'starts_at' => '2027-01-20T12:00:00+01:00'])
             ->assertUnprocessable()->assertJsonValidationErrors('service_id');
 
-        $this->patchJson(self::URL.'/'.$id, $this->payload(['duration_minutes' => 90]))->assertOk();
+        $this->patchJson(self::URL.'/'.$id, $this->savePayload($id, ['duration_minutes' => 90]))->assertOk();
         $this->postJson('/api/admin/visits', [...$visitData, 'starts_at' => '2027-01-20T12:00:00+01:00'])
             ->assertOk()->assertJsonPath('data.duration_minutes', 90);
     }
