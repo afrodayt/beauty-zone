@@ -7,41 +7,66 @@
  * the server applies a key at most once, so this finds out the result and never counts twice.
  *
  * localStorage, not sessionStorage: a closed tab must not lose an unknown change. No personal data is stored.
+ * There is no fallback in memory: a key that a reload can lose protects nothing, so then nothing is sent.
  */
 const storageName = (productId) => `bz-admin-stock-${productId}`;
 
-export function createStockAttempts(storage, makeKey) {
-  // Holds only what the storage refused to keep (blocked or full): another tab may have finished a stored change.
-  const memory = new Map();
+// The browser cannot keep the key (storage blocked, full or damaged). Nothing may be sent.
+export class StockNotStoredError extends Error {}
 
+export function createStockAttempts(storage, makeKey) {
+  // The stored attempt or null. Throws when that cannot be told: there may be an unknown change.
   function read(productId) {
-    if (memory.has(productId)) {
-      return memory.get(productId);
-    }
+    let attempt;
 
     try {
-      const stored = JSON.parse(storage.getItem(storageName(productId)));
-      if (stored?.body?.idempotency_key) {
-        return stored;
+      const text = storage.getItem(storageName(productId));
+      if (text === null) {
+        return null;
       }
+      attempt = JSON.parse(text);
     } catch {
-      // storage blocked or damaged: nothing stored
+      throw new StockNotStoredError("Stock attempt is not readable");
     }
 
-    return null;
+    if (!attempt?.body?.idempotency_key) {
+      throw new StockNotStoredError("Stock attempt is damaged");
+    }
+
+    return attempt;
   }
 
+  // Stores the attempt and reads it back. On failure the previous one is put back as far as possible.
   function write(productId, attempt) {
+    const name = storageName(productId);
+    const text = JSON.stringify(attempt);
+    let previous = null;
+
     try {
-      storage.setItem(storageName(productId), JSON.stringify(attempt));
-      memory.delete(productId);
+      previous = storage.getItem(name);
+      storage.setItem(name, text);
+      if (storage.getItem(name) === text) {
+        return;
+      }
     } catch {
-      memory.set(productId, attempt);
+      // blocked or full
     }
+
+    try {
+      if (previous === null) {
+        storage.removeItem(name);
+      } else {
+        storage.setItem(name, previous);
+      }
+    } catch {
+      // At worst the unsent change stays stored as unknown and has to be checked first: still never counted twice.
+    }
+
+    throw new StockNotStoredError("Stock attempt is not stored");
   }
 
   return {
-    // The request whose result is unknown, or null.
+    // The request whose result is unknown, or null. Throws StockNotStoredError when the storage is not readable.
     unknown(productId) {
       const attempt = read(productId);
 
@@ -50,6 +75,7 @@ export function createStockAttempts(storage, makeKey) {
 
     /*
      * The request to send: the unknown change shown in the form (shownKey) exactly as it was, or a new one.
+     * It is returned only while it is safely stored; otherwise throws StockNotStoredError.
      * Returns null when the form is out of date, because another tab has sent or finished a change meanwhile:
      * nothing may be sent then. Otherwise a change finished there would be sent from here again as a new one.
      */
@@ -75,22 +101,22 @@ export function createStockAttempts(storage, makeKey) {
      *   request still arrive, the corrected one is rejected instead of being applied on top of it;
      * - "unknown": nothing changes.
      * A late answer to an earlier request (another key) does not touch the current one.
+     * If the storage fails here, the change stays unknown and is checked again later: the server answers the same.
      */
     settle(productId, outcome, key) {
-      const attempt = read(productId);
-      if (attempt?.body.idempotency_key !== key) {
-        return;
-      }
-
-      if (outcome === "done" || outcome === "rejected") {
-        memory.delete(productId);
-        try {
-          storage.removeItem(storageName(productId));
-        } catch {
-          // storage blocked: nothing stored
+      try {
+        const attempt = read(productId);
+        if (attempt?.body.idempotency_key !== key) {
+          return;
         }
-      } else if (outcome === "refused") {
-        write(productId, { ...attempt, unknown: false });
+
+        if (outcome === "done" || outcome === "rejected") {
+          storage.removeItem(storageName(productId));
+        } else if (outcome === "refused") {
+          write(productId, { ...attempt, unknown: false });
+        }
+      } catch {
+        // stays unknown
       }
     },
   };

@@ -33,29 +33,34 @@ class ShopProductController extends Controller
 
     public function store(ShopProductStoreRequest $request): JsonResponse
     {
-        $product = ShopProduct::query()->create([
+        // Read back before the commit: the answer is what this admin saved, never a later change by someone else.
+        $product = DB::transaction(fn (): ShopProduct => ShopProduct::query()->create([
             ...$request->productValues(),
             'stock_quantity' => $request->integer('stock_quantity'),
-        ]);
+        ])->refresh());
 
-        return (new ShopProductResource($product->refresh()))->response()->setStatusCode(201);
+        return (new ShopProductResource($product))->response()->setStatusCode(201);
     }
 
     public function update(ShopProductUpdateRequest $request, string $product): JsonResponse
     {
-        $item = ShopProduct::query()->findOrFail((int) $product);
+        [$item, $saved] = DB::transaction(function () use ($request, $product): array {
+            $item = ShopProduct::query()->lockForUpdate()->findOrFail((int) $product);
 
-        // Saved only if nobody else changed the product since this admin loaded it.
-        $saved = ShopProduct::query()
-            ->whereKey($item->id)
-            ->where('lock_version', $request->integer('lock_version'))
-            ->increment('lock_version', 1, $request->productValues());
+            // Saved only if nobody else changed the product since this admin loaded it.
+            $saved = ShopProduct::query()
+                ->whereKey($item->id)
+                ->where('lock_version', $request->integer('lock_version'))
+                ->increment('lock_version', 1, $request->productValues());
 
-        if ($saved === 0) {
-            return $this->refused($item, 'stale', 'Не сохранено: товар изменился, пока вы его редактировали.');
-        }
+            // Read back while the row is still locked: the browser bases its next save on this version, so it
+            // must be the one saved here, not a change someone else makes right after the commit.
+            return [$item->refresh(), $saved === 1];
+        }, 3);
 
-        return (new ShopProductResource($item->refresh()))->response();
+        return $saved
+            ? (new ShopProductResource($item))->response()
+            : $this->refused($item, 'stale', 'Не сохранено: товар изменился, пока вы его редактировали.');
     }
 
     public function stock(ShopStockRequest $request, ProductStock $stock, string $product): JsonResponse

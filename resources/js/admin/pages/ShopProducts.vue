@@ -242,8 +242,8 @@ import { onMounted, reactive, ref } from "vue";
 import BaseModal from "../components/BaseModal.vue";
 import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
-import { formValues, productFields, reconcile } from "../services/productDraft";
-import { createStockAttempts, newKey, stockOutcome } from "../services/stockAttempts";
+import { formValues, productFields, rebase } from "../services/productDraft";
+import { StockNotStoredError, createStockAttempts, newKey, stockOutcome } from "../services/stockAttempts";
 
 const items = ref([]);
 const loading = ref(false);
@@ -274,7 +274,7 @@ const stock = reactive({ operation: "sale", quantity: 1 });
 // The sent change shown in the form whose result is not known, or null. It can only be checked, not edited.
 const stockUnknown = ref(null);
 const unknownIds = ref([]);
-// A getter: with blocked storage even reading window.localStorage throws, which the service handles.
+// Read on every use: with blocked storage even window.localStorage itself throws, which the service handles.
 const stockAttempts = createStockAttempts(
   {
     getItem: (name) => window.localStorage.getItem(name),
@@ -285,7 +285,16 @@ const stockAttempts = createStockAttempts(
 );
 
 function refreshUnknown() {
-  unknownIds.value = items.value.map((item) => item.id).filter((id) => stockAttempts.unknown(id));
+  unknownIds.value = items.value
+    .map((item) => item.id)
+    .filter((id) => {
+      try {
+        return stockAttempts.unknown(id) !== null;
+      } catch {
+        // Not readable: there may be an unknown change, the form explains what to do.
+        return true;
+      }
+    });
 }
 
 async function load() {
@@ -339,15 +348,40 @@ function failureText(exception) {
 
 /* ----- Product ----- */
 
-// The next save is based on this saved state. The photo is not taken over: it has its own check.
-function startFrom(item) {
-  editingId.value = item?.id ?? null;
-  lockVersion.value = item?.lock_version ?? null;
-  base.value = formValues(item);
+/*
+ * Bases the next save on the returned product, after comparing it with what the admin knows and with the form.
+ * Returns true when the form shows exactly what is saved; otherwise the admin has to look at it again.
+ * The photo is not taken over: it has its own check.
+ */
+function moveTo(item, known, message) {
+  const result = rebase(known, item, { ...draft });
+  replaceItem(item);
+  editingId.value = item.id;
+  lockVersion.value = result.lockVersion;
+  base.value = result.base;
+  Object.assign(draft, result.values);
+  conflicts.value = result.conflicts;
+
+  if (!result.saved) {
+    productMessage.value = [
+      message,
+      result.updated.length
+        ? `В форму взяты новые значения: ${result.updated.map((field) => productFields[field]).join(", ")}.`
+        : "",
+      result.conflicts.length ? "Выберите значение для полей ниже." : "Проверьте форму и сохраните ещё раз.",
+      photoInput.value.files.length ? "Выбранное фото ещё не загружено." : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
+
+  return result.saved;
 }
 
 function openProduct(item) {
-  startFrom(item);
+  editingId.value = item?.id ?? null;
+  lockVersion.value = item?.lock_version ?? null;
+  base.value = formValues(item);
   photoUrl.value = item?.photo_url ?? null;
   photoId.value = item?.photo_id ?? null;
   productErrors.value = {};
@@ -381,9 +415,11 @@ async function saveProduct() {
       return;
     }
 
-    replaceItem(item);
-    // From here on the product exists: if only the photo fails, the next save updates it.
-    startFrom(item);
+    // From here on the product exists: if only the photo fails, the next save updates it. The answer is compared
+    // with what was sent, so that a change made by someone else right after this save is shown, not overwritten.
+    if (!moveTo(item, values, "Ваши данные сохранены, но сразу после этого товар изменили в другом окне.")) {
+      return;
+    }
 
     if (file && !(await uploadPhoto(file))) {
       return;
@@ -431,29 +467,8 @@ async function updateProduct(values) {
       throw exception;
     }
 
-    const item = response.data.item;
-    const current = formValues(item);
-    const result = reconcile(base.value, current, values);
-
-    if (result.saved) {
-      return item;
-    }
-
-    replaceItem(item);
-    startFrom(item);
-    Object.assign(draft, result.values);
-    conflicts.value = result.conflicts.map((field) => ({ field, current: current[field] }));
-    productMessage.value = [
-      response.data.message,
-      result.updated.length
-        ? `В форму взяты новые значения: ${result.updated.map((field) => productFields[field]).join(", ")}.`
-        : "",
-      result.conflicts.length ? "Выберите значение для полей ниже." : "Проверьте форму и сохраните ещё раз.",
-    ]
-      .filter(Boolean)
-      .join(" ");
-
-    return null;
+    // Already saved as it is in the form, e.g. a repeat after a lost answer: goes on as a successful save.
+    return moveTo(response.data.item, base.value, response.data.message) ? response.data.item : null;
   }
 }
 
@@ -546,12 +561,32 @@ function openStock(item) {
   stockUnknown.value = null;
   Object.assign(stock, { operation: "sale", quantity: 1 });
 
-  const unknown = stockAttempts.unknown(item.id);
-  if (unknown) {
-    showUnknown(unknown);
+  try {
+    const unknown = stockAttempts.unknown(item.id);
+    if (unknown) {
+      showUnknown(unknown);
+    }
+  } catch (exception) {
+    showNotStored(exception);
   }
 
   stockModal.value.open();
+}
+
+// Without a stored key a repeat could count twice, so nothing is sent until the browser can keep it.
+function showNotStored(exception) {
+  if (!(exception instanceof StockNotStoredError)) {
+    throw exception;
+  }
+
+  const reason = "браузер не может надёжно сохранить данные сайта, а без этого повтор может быть посчитан дважды.";
+  stockMessage.value = stockUnknown.value
+    ? `Проверка не отправлена: ${reason} Результат изменения ниже всё ещё неизвестен — не вводите его заново ` +
+      "ни здесь, ни в другом браузере. Разрешите сайту хранить данные или освободите место на диске, затем " +
+      "нажмите «Узнать результат»."
+    : `Ничего не отправлено: ${reason} Обновление страницы не поможет. Разрешите сайту хранить данные, ` +
+      "освободите место на диске или откройте админку в другом браузере. Затем сверьте остаток и введите " +
+      "изменение. Если результат прошлого изменения этого товара остался неизвестен, сначала пересчитайте товар.";
 }
 
 function showUnknown(body) {
@@ -565,18 +600,22 @@ function showUnknown(body) {
 
 // Another tab has sent or finished a change since this form was opened: nothing is sent from here.
 async function showOtherTab(productId) {
-  const unknown = stockAttempts.unknown(productId);
-
-  if (unknown) {
-    showUnknown(unknown);
+  try {
+    const unknown = stockAttempts.unknown(productId);
+    if (unknown) {
+      showUnknown(unknown);
+      return;
+    }
+  } catch (exception) {
+    showNotStored(exception);
     return;
   }
 
   stockUnknown.value = null;
   stock.quantity = "";
   stockMessage.value =
-    "Ничего не отправлено: результат этого изменения уже получен в другой вкладке. " +
-    "Сверьте остаток и, если нужно, введите новое изменение.";
+    "Ничего не отправлено: результат этого изменения уже получен в другой вкладке или данные сайта в браузере " +
+    "очищены. Изменение могло примениться. Сверьте остаток и только затем, если нужно, введите новое.";
   saving.value = true;
   await load();
   stockItem.value = items.value.find((item) => item.id === productId) ?? stockItem.value;
@@ -590,12 +629,19 @@ async function saveStock() {
 
   stockError.value = "";
   const productId = stockItem.value.id;
-  // An unknown change is sent again exactly as it was, never with the current form or version.
-  const body = stockAttempts.begin(
-    productId,
-    { ...stock, lock_version: stockItem.value.lock_version },
-    stockUnknown.value?.idempotency_key
-  );
+  let body;
+
+  try {
+    // An unknown change is sent again exactly as it was, never with the current form or version.
+    body = stockAttempts.begin(
+      productId,
+      { ...stock, lock_version: stockItem.value.lock_version },
+      stockUnknown.value?.idempotency_key
+    );
+  } catch (exception) {
+    showNotStored(exception);
+    return;
+  }
 
   if (!body) {
     await showOtherTab(productId);

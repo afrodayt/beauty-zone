@@ -1,8 +1,13 @@
 // Run: node --test tests/js/shopAdmin.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formValues, reconcile } from "../../resources/js/admin/services/productDraft.js";
-import { createStockAttempts, newKey, stockOutcome } from "../../resources/js/admin/services/stockAttempts.js";
+import { formValues, rebase, reconcile } from "../../resources/js/admin/services/productDraft.js";
+import {
+  StockNotStoredError,
+  createStockAttempts,
+  newKey,
+  stockOutcome,
+} from "../../resources/js/admin/services/stockAttempts.js";
 
 function fakeStorage() {
   const data = new Map();
@@ -149,15 +154,68 @@ test("only a clear answer of the endpoint ends the unknown state", () => {
   assert.equal(stockOutcome({ status: 422, data: { errors: { quantity: ["x"] } } }), "refused");
 });
 
-test("a blocked storage still protects the open page", () => {
-  const blocked = () => {
-    throw new Error("blocked");
+const fail = () => {
+  throw new Error("storage");
+};
+
+test("no request is given out unless its key is stored and read back", () => {
+  const unusable = {
+    blocked: { getItem: fail, setItem: fail, removeItem: fail },
+    full: { ...fakeStorage(), setItem: fail },
+    "silently ignoring writes": { ...fakeStorage(), setItem: () => {} },
+    "changing the text": (() => {
+      const storage = fakeStorage();
+      return { ...storage, setItem: (name, value) => storage.setItem(name, value.slice(0, -1)) };
+    })(),
   };
-  const attempts = createStockAttempts({ getItem: blocked, setItem: blocked, removeItem: blocked }, newKey);
-  const first = attempts.begin(7, sale({ lock_version: 1 }));
-  assert.deepEqual(attempts.begin(7, sale({ lock_version: 2 }, 9), first.idempotency_key), first);
-  attempts.settle(7, "done", first.idempotency_key);
+
+  for (const [name, storage] of Object.entries(unusable)) {
+    const attempts = createStockAttempts(storage, newKey);
+    assert.throws(() => attempts.begin(7, sale({ lock_version: 1 })), StockNotStoredError, name);
+    // Asking again on the same page does not get through either.
+    assert.throws(() => attempts.begin(7, sale({ lock_version: 1 })), StockNotStoredError, name);
+  }
+});
+
+test("a change that could not be stored leaves nothing behind and works once there is space", () => {
+  const storage = fakeStorage();
+  let full = true;
+  const attempts = createStockAttempts(
+    { ...storage, setItem: (name, value) => (full ? fail() : storage.setItem(name, value)) },
+    newKey
+  );
+  assert.throws(() => attempts.begin(7, sale({ lock_version: 1 })), StockNotStoredError);
   assert.equal(attempts.unknown(7), null);
+
+  full = false;
+  const body = attempts.begin(7, sale({ lock_version: 1 }));
+  assert.deepEqual(createStockAttempts(storage, newKey).unknown(7), body);
+});
+
+test("an unreadable or damaged entry is not taken for 'no unknown change'", () => {
+  const storage = fakeStorage();
+  const { idempotency_key: key } = createStockAttempts(storage, newKey).begin(7, sale({ lock_version: 1 }));
+
+  const blocked = createStockAttempts({ ...storage, getItem: fail }, newKey);
+  assert.throws(() => blocked.unknown(7), StockNotStoredError);
+  assert.throws(() => blocked.begin(7, sale({ lock_version: 1 }), key), StockNotStoredError);
+
+  for (const text of ["{", "{}", "null"]) {
+    const damaged = createStockAttempts({ ...storage, getItem: () => text }, newKey);
+    assert.throws(() => damaged.begin(7, sale({ lock_version: 1 })), StockNotStoredError);
+  }
+});
+
+test("a storage failing after the answer keeps the change unknown; checking it again does not count twice", () => {
+  const storage = fakeStorage();
+  const server = fakeServer();
+  const attempts = createStockAttempts({ ...storage, removeItem: fail }, newKey);
+  const body = attempts.begin(7, sale(server.product));
+  attempts.settle(7, stockOutcome(server.post(body)), body.idempotency_key);
+
+  assert.deepEqual(attempts.unknown(7), body);
+  server.post(attempts.begin(7, sale(server.product), body.idempotency_key));
+  assert.equal(server.product.stock_quantity, 4);
 });
 
 const base = { title: "Krém", description: "Starý popis", price: "50,00", is_published: true };
@@ -174,6 +232,57 @@ test("a field changed on both sides is a conflict and is not decided silently", 
 
   assert.deepEqual(result.conflicts, ["description"]);
   assert.equal(result.values.description, "Môj popis");
+});
+
+const product = (values, lockVersion) => ({
+  id: 7,
+  title: "Krém",
+  description: "Starý popis",
+  price: "50.00",
+  is_published: true,
+  lock_version: lockVersion,
+  ...values,
+});
+
+test("photo failed after a save: the retry does not overwrite a change the answer already contained", () => {
+  // Sent: a new price. The answer already contains a description someone else saved right after it.
+  const sent = { ...base, price: "55" };
+  const answer = product({ price: "55.00", description: "Ich popis" }, 3);
+  const form = rebase(sent, answer, sent);
+
+  // The form is not "saved", shows the other description and only then continues from version 3.
+  assert.equal(form.saved, false);
+  assert.deepEqual([form.updated, form.conflicts, form.lockVersion], [["description"], [], 3]);
+  assert.equal(form.values.description, "Ich popis");
+  assert.equal(form.values.price, "55");
+});
+
+test("photo failed after a save, then someone else saved: the retry is refused and takes the change over", () => {
+  const sent = { ...base, price: "55" };
+  const form = rebase(sent, product({ price: "55.00" }, 2), sent);
+  assert.deepEqual([form.saved, form.lockVersion], [true, 2]);
+
+  // The retry sends version 2, the server answers 409 with version 3.
+  const retry = rebase(form.base, product({ price: "55.00", description: "Ich popis" }, 3), form.values);
+  assert.equal(retry.saved, false);
+  assert.equal(retry.values.description, "Ich popis");
+  assert.deepEqual(retry.updated, ["description"]);
+});
+
+test("a field sent, then changed by someone else and in the form again, has to be decided", () => {
+  const sent = { ...base, description: "Môj popis" };
+  const form = rebase(sent, product({ description: "Ich popis" }, 3), { ...sent, description: "Môj popis 2" });
+
+  assert.deepEqual(form.conflicts, [{ field: "description", current: "Ich popis" }]);
+  assert.equal(form.values.description, "Môj popis 2");
+});
+
+test("a field sent and then overwritten by someone else is shown as theirs, not sent again", () => {
+  const sent = { ...base, description: "Môj popis" };
+  const form = rebase(sent, product({ description: "Ich popis" }, 3), sent);
+
+  assert.deepEqual([form.saved, form.updated], [false, ["description"]]);
+  assert.equal(form.values.description, "Ich popis");
 });
 
 test("a repeat after a lost answer is recognised as already saved", () => {

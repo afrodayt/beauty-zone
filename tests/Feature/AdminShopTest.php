@@ -6,9 +6,11 @@ use App\Enums\UserRole;
 use App\Models\ShopProduct;
 use App\Models\ShopReservation;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -96,6 +98,35 @@ class AdminShopTest extends TestCase
             ->assertJsonPath('code', 'stale')
             ->assertJsonPath('item.title', 'Denný krém');
         $this->assertSame('Denný krém', ShopProduct::query()->sole()->title);
+    }
+
+    public function test_a_save_answers_with_its_own_version_not_with_a_later_change(): void
+    {
+        $this->actingAs($this->user());
+        $values = ['title' => 'Môj krém', 'description' => 'Môj popis', 'price' => '50', 'is_published' => true];
+
+        $created = $this->afterNextCommit(
+            fn (): TestResponse => $this->postJson(self::PRODUCTS, [...$values, 'stock_quantity' => 3])
+        )->assertCreated()
+            ->assertJsonPath('data.description', 'Môj popis')
+            ->assertJsonPath('data.lock_version', 1)
+            ->json('data');
+
+        $url = self::PRODUCTS."/{$created['id']}";
+        $saved = $this->afterNextCommit(
+            fn (): TestResponse => $this->patchJson($url, [...$values, 'price' => '55', 'lock_version' => 2])
+        )->assertOk()
+            ->assertJsonPath('data.description', 'Môj popis')
+            ->assertJsonPath('data.price_cents', 5500)
+            ->assertJsonPath('data.lock_version', 3)
+            ->json('data');
+
+        // The retry after a failed photo upload is based on the answer: refused, the later change stays.
+        $this->patchJson($url, [...$values, 'price' => '55', 'lock_version' => $saved['lock_version']])
+            ->assertStatus(409)
+            ->assertJsonPath('item.description', 'Ich popis')
+            ->assertJsonPath('item.lock_version', 4);
+        $this->assertSame('Ich popis', ShopProduct::query()->sole()->description);
     }
 
     public function test_invalid_product_data_is_refused(): void
@@ -531,6 +562,28 @@ class AdminShopTest extends TestCase
     }
 
     /* ----- Helpers ----- */
+
+    /**
+     * Runs the request while another admin changes the description right after its transaction is committed and
+     * before the answer is built. Simulated on one connection: this is not a real race.
+     *
+     * @param  callable(): TestResponse  $request
+     */
+    private function afterNextCommit(callable $request): TestResponse
+    {
+        $done = false;
+        Event::listen(TransactionCommitted::class, function () use (&$done): void {
+            if (! $done) {
+                $done = true;
+                DB::table('shop_products')->increment('lock_version', 1, ['description' => 'Ich popis']);
+            }
+        });
+
+        $response = $request();
+        $this->assertTrue($done, 'The product was not saved in a transaction.');
+
+        return $response;
+    }
 
     private function assertCacheControl(string $directive, TestResponse $response): void
     {

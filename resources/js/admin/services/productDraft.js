@@ -64,3 +64,22 @@ export function reconcile(base, current, draft) {
 
   return { values, updated, conflicts, saved };
 }
+
+/*
+ * Moves the form to the product the server returned. The version may only advance together with this comparison:
+ * a newer version with an unchecked older draft would overwrite someone else's change on the next save.
+ *
+ * known: the values the admin knows about. After a refused save, what the form was started from; after a
+ * successful one, what was sent: anything else in the answer was changed by someone else.
+ */
+export function rebase(known, item, draft) {
+  const base = formValues(item);
+  const result = reconcile(known, base, draft);
+
+  return {
+    ...result,
+    base,
+    lockVersion: item.lock_version,
+    conflicts: result.conflicts.map((field) => ({ field, current: base[field] })),
+  };
+}
