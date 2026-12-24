@@ -1,8 +1,10 @@
 <?php
 
 use App\Http\Controllers\Admin\AuthController;
+use App\Http\Controllers\ShopController;
 use App\Http\Controllers\SiteController;
 use App\Http\Controllers\SiteInquiryController;
+use App\Http\Middleware\EnsureShopTables;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', [SiteController::class, 'home'])->name('home');
@@ -15,6 +17,17 @@ Route::get('/objednavka', [SiteController::class, 'inquiry'])->name('site.inquir
 Route::post('/objednavka', [SiteInquiryController::class, 'store'])
     ->middleware('throttle:site-inquiry')
     ->name('site.inquiry.store');
+
+// Cosmetics showcase with pickup requests (no cart, no payment).
+Route::middleware(EnsureShopTables::class)->name('site.shop.')->group(function (): void {
+    Route::get('/kozmetika', [ShopController::class, 'index'])->name('index');
+    Route::post('/kozmetika/rezervacia', [ShopController::class, 'reserve'])
+        ->middleware('throttle:shop-reservation')
+        ->name('reserve');
+    Route::get('/kozmetika/foto/{product}/{file}', [ShopController::class, 'photo'])
+        ->where(['product' => '[0-9]{1,18}', 'file' => '[A-Za-z0-9]+\.(?:jpg|png|webp)'])
+        ->name('photo');
+});
 
 Route::get('/admin/login', [AuthController::class, 'create'])->name('login');
 Route::post('/admin/login', [AuthController::class, 'store'])->name('login.store');

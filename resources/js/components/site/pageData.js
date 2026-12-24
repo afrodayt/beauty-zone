@@ -31,6 +31,7 @@ export const contact = {
 
 export const navLinks = [
   { id: "pricing", label: "Cenník", href: pricingUrl },
+  { id: "shop", label: "Kozmetika", href: "/kozmetika" },
   { id: "contact", label: "Kontakt", href: "#kontakt" },
 ];
 
