@@ -18,6 +18,10 @@ class UserResource extends JsonResource
             'name' => $this->name,
             'email' => $this->email,
             'role' => $this->role?->value ?? $this->role,
+            'is_bookable' => $this->is_bookable,
+            'all_services' => $this->all_services,
+            'service_ids' => $this->qualifiedServiceIds(),
+            'booking_version' => $this->booking_version,
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),
         ];

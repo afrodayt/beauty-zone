@@ -19,7 +19,7 @@
               <label class="form-label">Мастер</label>
               <select v-model.number="filters.master_id" class="form-select">
                 <option value="">Все мастера</option>
-                <option v-for="master in masters" :key="master.id" :value="master.id">
+                <option v-for="master in calendarMasters" :key="master.id" :value="master.id">
                   {{ master.name }}
                 </option>
               </select>
@@ -67,10 +67,11 @@
               <label class="form-label">Мастер</label>
               <select v-model.number="quickForm.master_id" class="form-select">
                 <option value="">Без мастера</option>
-                <option v-for="master in masters" :key="master.id" :value="master.id">
+                <option v-for="master in quickMasters" :key="master.id" :value="master.id">
                   {{ master.name }}
                 </option>
               </select>
+              <div v-if="masterUnavailableHint" class="form-text">{{ masterUnavailableHint }}</div>
             </div>
             <div class="col-md-2">
               <label class="form-label">Начало</label>
@@ -141,9 +142,12 @@ import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
 import { enumLabel } from "../services/labels";
 import { formatSalonDateTime, salonInputToUtcIso, salonToday } from "../services/salonTime";
+import { eligibleMasters } from "../utils/masterBooking";
 
 const showQuickForm = ref(false);
 const masters = ref([]);
+const calendarMasters = ref([]);
+const masterUnavailableHint = ref("");
 const clients = ref([]);
 const services = ref([]);
 const devices = ref([]);
@@ -175,6 +179,8 @@ const quickForm = reactive({
   deduct_from_package: false,
 });
 
+const quickMasters = computed(() => eligibleMasters(masters.value, quickForm.service_id));
+
 // Shown for information: the server assigns the device configured for the service by itself.
 const quickRequiredDevice = computed(() => {
   const service = services.value.find((item) => item.id === quickForm.service_id);
@@ -183,11 +189,17 @@ const quickRequiredDevice = computed(() => {
 
 function applyQuickPrice() {
   quickForm.price = Number(services.value.find((service) => service.id === quickForm.service_id)?.base_price ?? 0);
+  masterUnavailableHint.value = "";
+  if (quickForm.master_id && !quickMasters.value.some((master) => master.id === quickForm.master_id)) {
+    quickForm.master_id = "";
+    masterUnavailableHint.value = "Прежний мастер не выполняет эту услугу.";
+  }
 }
 
 async function loadMeta() {
   const payload = await api.get("/meta");
   masters.value = payload.masters || [];
+  calendarMasters.value = payload.calendar_masters || [];
   clients.value = payload.clients || [];
   services.value = payload.services || [];
   devices.value = payload.devices || [];

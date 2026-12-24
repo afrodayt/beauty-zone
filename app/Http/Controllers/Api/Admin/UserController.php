@@ -3,9 +3,12 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\MasterBookingUpdateRequest;
 use App\Http\Requests\Admin\UserStoreRequest;
 use App\Http\Resources\Admin\UserResource;
 use App\Models\User;
+use App\Services\Admin\MasterBookingService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\Gate;
@@ -20,7 +23,7 @@ class UserController extends Controller
         $role = $request->string('role')->toString();
 
         $users = User::query()
-            ->select(['id', 'name', 'email', 'role', 'created_at', 'updated_at'])
+            ->select(['id', 'name', 'email', 'role', 'is_bookable', 'all_services', 'qualified_service_ids', 'booking_version', 'created_at', 'updated_at'])
             ->when($search !== '', static function ($query) use ($search): void {
                 $query->where(function ($subQuery) use ($search): void {
                     $subQuery
@@ -29,6 +32,7 @@ class UserController extends Controller
                 });
             })
             ->when($role !== '', static fn ($query): mixed => $query->where('role', $role))
+            ->when($request->has('bookable') && $request->input('bookable') !== '', static fn ($query): mixed => $query->where('is_bookable', $request->boolean('bookable')))
             ->orderBy('name')
             ->paginate((int) $request->integer('per_page', 20));
 
@@ -40,5 +44,22 @@ class UserController extends Controller
         $user = User::query()->create($request->validated());
 
         return new UserResource($user);
+    }
+
+    public function updateBooking(MasterBookingUpdateRequest $request, User $user, MasterBookingService $booking): UserResource|JsonResponse
+    {
+        $result = $booking->update(
+            $user,
+            $request->boolean('is_bookable'),
+            $request->boolean('all_services'),
+            array_map('intval', $request->validated('service_ids')),
+            (int) $request->validated('booking_version'),
+        );
+
+        $resource = new UserResource($result['user']);
+
+        return $result['conflict']
+            ? $resource->additional(['message' => 'Настройки мастера уже изменены. Загрузите актуальную версию.'])->response()->setStatusCode(409)
+            : $resource;
     }
 }

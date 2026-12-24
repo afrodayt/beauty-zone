@@ -99,10 +99,17 @@
               <label class="form-label">Мастер</label>
               <select v-model.number="form.master_id" class="form-select" :required="Boolean(inquiry)">
                 <option value="">{{ inquiry ? "Выберите мастера" : "Без мастера" }}</option>
-                <option v-for="master in meta.masters" :key="master.id" :value="master.id">
+                <option v-if="legacyMaster" :value="legacyMaster.id" :disabled="form.master_id !== legacyMaster.id">
+                  {{ legacyMaster.name }} (недоступен для новой записи)
+                </option>
+                <option v-for="master in selectableMasters" :key="master.id" :value="master.id">
                   {{ master.name }}
                 </option>
               </select>
+              <div v-if="legacyMaster && form.master_id === legacyMaster.id" class="form-text">
+                Историческое назначение можно оставить при обычных правках. Для переноса выберите доступного мастера.
+              </div>
+              <div v-else-if="masterUnavailableHint" class="form-text">{{ masterUnavailableHint }}</div>
             </div>
             <div class="col-md-4">
               <label class="form-label">Оборудование</label>
@@ -206,6 +213,7 @@ import { enumLabel } from "../services/labels";
 import { phoneToTelHref } from "../services/phone";
 import { formatSalonDateTime, salonInputToUtcIso, toSalonInput } from "../services/salonTime";
 import { createStaleGuard } from "../services/staleGuard";
+import { eligibleMasters } from "../utils/masterBooking";
 
 const route = useRoute();
 const router = useRouter();
@@ -286,6 +294,34 @@ const selectedClientPhoneLink = computed(() => phoneToTelHref(selectedClient.val
 
 // The visit as it was opened for editing.
 const savedVisit = ref(null);
+const selectableMasters = computed(() =>
+  !form.service_id || meta.services.some((service) => service.id === form.service_id)
+    ? eligibleMasters(meta.masters, form.service_id)
+    : []
+);
+const legacyMaster = computed(() => {
+  const historical = savedVisit.value;
+  return historical?.master_id &&
+    historical.service_id === form.service_id &&
+    !selectableMasters.value.some((master) => master.id === historical.master_id)
+    ? { id: historical.master_id, name: historical.master?.name || "Прежний мастер" }
+    : null;
+});
+const masterUnavailableHint = ref("");
+watch(
+  () => form.service_id,
+  () => {
+    masterUnavailableHint.value = "";
+    if (
+      form.master_id &&
+      !selectableMasters.value.some((master) => master.id === form.master_id) &&
+      legacyMaster.value?.id !== form.master_id
+    ) {
+      form.master_id = "";
+      masterUnavailableHint.value = "Прежний мастер не выполняет выбранную услугу. Выберите доступного мастера.";
+    }
+  }
+);
 
 function applyManualPrice() {
   if (!isEdit.value && !inquiryId.value) {
@@ -575,6 +611,7 @@ watch([() => route.params.id, () => route.query.inquiry], async () => {
 
   saving.value = false;
   savedVisit.value = null;
+  masterUnavailableHint.value = "";
   inquiry.value = null;
   inquiryError.value = "";
   Object.assign(form, getDefaultForm());

@@ -37,7 +37,9 @@ class VisitService
             $service = $this->lockService($data->serviceId);
             $this->ensureServiceActive($service);
             $deviceId = $service->required_device_id ?? $data->deviceId;
-            $devices = $this->lockMasterAndDevices($data->masterId, [$deviceId]);
+            $master = $this->lockMaster($data->masterId);
+            $devices = $this->lockDevices([$deviceId]);
+            $this->ensureMasterEligible($master, $data->masterId, $service);
             $minutes = $service->bookingMinutes();
 
             $this->ensureDeviceNotDeleted($devices, $deviceId);
@@ -66,27 +68,27 @@ class VisitService
     {
         return DB::transaction(function () use ($visit, $data): Visit {
             $service = $this->lockService($data->serviceId);
-            $devices = $this->lockMasterAndDevices(
-                $data->masterId,
-                [$visit->device_id, $data->deviceId, $service->required_device_id]
-            );
+            $master = $this->lockMaster($data->masterId);
+            $devices = $this->lockDevices([$visit->device_id, $data->deviceId, $service->required_device_id]);
             // Locked after the resources, in the same order as everywhere, and read again: $visit may be stale.
             $visit = Visit::query()->lockForUpdate()->findOrFail($visit->id);
 
             $serviceChanged = $visit->service_id !== $service->id;
-            if ($serviceChanged) {
-                $this->ensureServiceActive($service);
-            }
             $deviceId = $this->deviceAfterUpdate($visit, $data, $service);
             $minutes = $serviceChanged ? $service->bookingMinutes() : $visit->duration_minutes;
 
-            $mustBeFree = $data->visitStatus->occupiesTime() && (
-                $serviceChanged
-                || ! $visit->visit_status->occupiesTime()
+            $bookingChanged = $serviceChanged
                 || $visit->master_id !== $data->masterId
                 || $visit->device_id !== $deviceId
                 || ! $visit->starts_at->equalTo($data->startsAtUtc)
-            );
+                || ($data->visitStatus->occupiesTime() && ! $visit->visit_status->occupiesTime());
+
+            if ($bookingChanged) {
+                $this->ensureServiceActive($service);
+                $this->ensureMasterEligible($master, $data->masterId, $service);
+            }
+
+            $mustBeFree = $data->visitStatus->occupiesTime() && $bookingChanged;
 
             if ($mustBeFree) {
                 // A visit saved before its service got a required device takes one as soon as it is rebooked.
@@ -163,6 +165,27 @@ class VisitService
         return Service::withTrashed()->sharedLock()->findOrFail($serviceId);
     }
 
+    private function lockMaster(?int $masterId): ?User
+    {
+        return $masterId === null ? null : User::query()->whereKey($masterId)->lockForUpdate()
+            ->first(['id', 'is_bookable', 'all_services', 'qualified_service_ids']);
+    }
+
+    private function ensureMasterEligible(?User $master, ?int $masterId, Service $service): void
+    {
+        if ($masterId === null) {
+            return;
+        }
+
+        if ($master === null || ! $master->is_bookable) {
+            throw ValidationException::withMessages(['master_id' => ['Мастер недоступен для новых записей. Выберите другого мастера.']]);
+        }
+
+        if (! $master->canPerformService($service->id)) {
+            throw ValidationException::withMessages(['master_id' => ['Мастер не выполняет выбранную услугу. Выберите другого мастера.']]);
+        }
+    }
+
     /**
      * Held until the transaction ends, so bookings that share a master or a device run one after another.
      * The lock order is the same everywhere: service, master, devices by id, visit.
@@ -170,12 +193,8 @@ class VisitService
      * @param  list<int|null>  $deviceIds
      * @return Collection<int, Device> by id, deleted ones included
      */
-    private function lockMasterAndDevices(?int $masterId, array $deviceIds): Collection
+    private function lockDevices(array $deviceIds): Collection
     {
-        if ($masterId !== null) {
-            User::query()->whereKey($masterId)->lockForUpdate()->first(['id']);
-        }
-
         return Device::withTrashed()
             ->whereKey(array_values(array_unique(array_filter($deviceIds))))
             ->orderBy('id')

@@ -221,7 +221,7 @@ function formatMoney(value) {
 
 async function loadMeta() {
   const payload = await api.get("/meta");
-  meta.masters = payload.masters || [];
+  meta.masters = payload.calendar_masters || [];
   meta.services = payload.services || [];
   meta.devices = payload.devices || [];
 }

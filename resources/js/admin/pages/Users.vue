@@ -4,7 +4,7 @@
       <div class="card shadow-sm">
         <div class="card-body">
           <div class="row g-2 align-items-end">
-            <div class="col-md-5">
+            <div class="col-md-3">
               <label class="form-label">Поиск</label>
               <input
                 v-model="filters.search"
@@ -22,7 +22,15 @@
                 </option>
               </select>
             </div>
-            <div class="col-md-4 d-flex gap-2">
+            <div class="col-md-3">
+              <label class="form-label">Доступность записи</label>
+              <select v-model="filters.bookable" class="form-select">
+                <option value="">Все аккаунты</option>
+                <option value="1">Доступны для записи</option>
+                <option value="0">Недоступны</option>
+              </select>
+            </div>
+            <div class="col-md-3 d-flex gap-2">
               <button class="btn btn-primary" type="button" :disabled="loading" @click="loadUsers(1)">
                 <i class="bi bi-search me-1" />
                 Применить
@@ -32,6 +40,104 @@
               </button>
             </div>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="bookingUser" class="col-12">
+      <div class="card shadow-sm">
+        <div class="card-header d-flex justify-content-between align-items-center gap-2">
+          <span class="fw-semibold">Настройки мастера: {{ bookingUser.name }}</span>
+          <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="bookingBusy" @click="closeBooking">
+            Закрыть
+          </button>
+        </div>
+        <div class="card-body">
+          <p class="text-secondary small">
+            Доступность записи не меняет роль или права аккаунта. Уже существующие визиты и их история сохраняются. «Все
+            услуги» включает новые активные услуги автоматически.
+          </p>
+          <form @submit.prevent="saveBooking">
+            <fieldset :disabled="bookingBusy">
+              <div class="form-check mb-3">
+                <input id="master-bookable" v-model="settings.is_bookable" type="checkbox" class="form-check-input" />
+                <label for="master-bookable" class="form-check-label fw-semibold">Доступен для новых записей</label>
+              </div>
+              <div class="d-flex flex-wrap gap-3 mb-2">
+                <div class="form-check">
+                  <input
+                    id="master-all"
+                    v-model="settings.all_services"
+                    :value="true"
+                    name="qualification-mode"
+                    type="radio"
+                    class="form-check-input" />
+                  <label for="master-all" class="form-check-label">Все услуги</label>
+                </div>
+                <div class="form-check">
+                  <input
+                    id="master-specific"
+                    v-model="settings.all_services"
+                    :value="false"
+                    name="qualification-mode"
+                    type="radio"
+                    class="form-check-input" />
+                  <label for="master-specific" class="form-check-label">Выбранные услуги</label>
+                </div>
+              </div>
+              <div v-if="optionsLoading" class="text-secondary mb-2">Загрузка услуг…</div>
+              <div v-else-if="optionsError" class="alert alert-warning py-2">
+                {{ optionsError }}
+                <button type="button" class="btn btn-sm btn-outline-secondary ms-2" @click="loadServiceOptions">
+                  Повторить
+                </button>
+              </div>
+              <div v-else-if="!settings.all_services" class="mb-3">
+                <p v-if="!serviceOptions.length" class="small text-secondary">
+                  Активных услуг пока нет. Добавьте их в «Справочник услуг».
+                </p>
+                <div class="row g-2">
+                  <div v-for="service in serviceOptions" :key="service.id" class="col-sm-6 col-lg-4">
+                    <div class="form-check">
+                      <input
+                        :id="`qualification-${service.id}`"
+                        v-model="settings.service_ids"
+                        :value="service.id"
+                        type="checkbox"
+                        class="form-check-input" />
+                      <label :for="`qualification-${service.id}`" class="form-check-label">{{ service.name }}</label>
+                    </div>
+                  </div>
+                </div>
+                <div v-if="unavailableQualifications.length" class="alert alert-light border mt-2 py-2 small">
+                  Ранее выбранные отключённые/архивные услуги: {{ unavailableQualifications.length }}. Для новых визитов
+                  они не используются.
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-outline-secondary ms-2"
+                    @click="removeUnavailableQualifications">
+                    Убрать из выбора
+                  </button>
+                </div>
+              </div>
+              <div v-if="bookingError" class="alert alert-danger py-2" role="alert">
+                {{ bookingError }}
+                <button
+                  v-if="bookingConflict"
+                  type="button"
+                  class="btn btn-sm btn-outline-danger d-block mt-2"
+                  @click="reloadBookingConflict">
+                  Загрузить актуальные настройки (сбросить черновик)
+                </button>
+              </div>
+              <button
+                type="submit"
+                class="btn btn-primary"
+                :disabled="bookingBusy || optionsLoading || !!optionsError || !!bookingConflict">
+                {{ bookingBusy ? "Сохранение…" : "Сохранить настройки мастера" }}
+              </button>
+            </fieldset>
+          </form>
         </div>
       </div>
     </div>
@@ -91,6 +197,8 @@
                 <th>Имя</th>
                 <th>E-mail</th>
                 <th>Роль</th>
+                <th>Доступность записи</th>
+                <th>Действия</th>
                 <th>Создан</th>
               </tr>
             </thead>
@@ -102,10 +210,27 @@
                 <td>
                   <span class="badge text-bg-light">{{ enumLabel(user.role) }}</span>
                 </td>
+                <td>
+                  <span class="badge" :class="user.is_bookable ? 'text-bg-success' : 'text-bg-secondary'">
+                    {{ user.is_bookable ? "Доступен" : "Недоступен" }}
+                  </span>
+                  <div class="small text-secondary">
+                    {{ user.all_services ? "Все услуги" : "Выбранные: " + user.service_ids.length }}
+                  </div>
+                </td>
+                <td>
+                  <button
+                    class="btn btn-outline-primary btn-sm"
+                    type="button"
+                    :disabled="bookingBusy || optionsLoading"
+                    @click="openBooking(user)">
+                    Настроить мастера
+                  </button>
+                </td>
                 <td>{{ formatDateTime(user.created_at) }}</td>
               </tr>
               <tr v-if="!users.length">
-                <td colspan="5" class="text-center text-secondary py-4">Пользователи не найдены.</td>
+                <td colspan="7" class="text-center text-secondary py-4">Пользователи не найдены.</td>
               </tr>
             </tbody>
           </table>
@@ -133,10 +258,11 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
 import { enumLabel } from "../services/labels";
+import { bookingDraft, bookingPayload } from "../utils/masterBooking";
 
 const loading = ref(false);
 const roles = ref(["ADMIN", "MASTER"]);
@@ -150,6 +276,7 @@ const meta = ref({
 const filters = reactive({
   search: "",
   role: "",
+  bookable: "",
 });
 
 const form = reactive({
@@ -158,6 +285,110 @@ const form = reactive({
   role: "MASTER",
   password: "",
 });
+
+const bookingUser = ref(null);
+const settings = reactive({});
+const originalSettings = ref("");
+const bookingBusy = ref(false);
+const bookingConflict = ref(null);
+const bookingError = ref("");
+const serviceOptions = ref([]);
+const optionsLoading = ref(false);
+const optionsError = ref("");
+const unavailableQualifications = computed(() =>
+  (settings.service_ids || []).filter((id) => !serviceOptions.value.some((service) => service.id === id))
+);
+const dirtySettings = computed(
+  () => bookingUser.value && JSON.stringify(bookingPayload(settings)) !== originalSettings.value
+);
+
+function removeUnavailableQualifications() {
+  settings.service_ids = settings.service_ids.filter((id) => !unavailableQualifications.value.includes(id));
+}
+async function loadServiceOptions() {
+  optionsLoading.value = true;
+  optionsError.value = "";
+  try {
+    const first = await api.get("/services", { active: 1, per_page: 100 }, { silent: true });
+    const data = [...first.data];
+    for (let page = 2; page <= first.meta.last_page; page++) {
+      const next = await api.get("/services", { active: 1, per_page: 100, page }, { silent: true });
+      data.push(...next.data);
+    }
+    serviceOptions.value = data;
+  } catch {
+    optionsError.value = "Не удалось загрузить активные услуги.";
+  } finally {
+    optionsLoading.value = false;
+  }
+}
+function applyBooking(user) {
+  bookingUser.value = user;
+  Object.assign(settings, bookingDraft(user));
+  originalSettings.value = JSON.stringify(bookingPayload(settings));
+  bookingError.value = "";
+  bookingConflict.value = null;
+}
+function mayDiscardBooking() {
+  return !dirtySettings.value || window.confirm("Сбросить несохранённые настройки мастера?");
+}
+async function openBooking(user) {
+  if (bookingBusy.value || optionsLoading.value || !mayDiscardBooking()) {
+    return;
+  }
+  applyBooking(user);
+  await loadServiceOptions();
+}
+function closeBooking() {
+  if (bookingBusy.value || !mayDiscardBooking()) {
+    return;
+  }
+  bookingUser.value = null;
+  bookingConflict.value = null;
+  bookingError.value = "";
+}
+function updateUserRow(user) {
+  users.value = users.value.map((row) => (row.id === user.id ? user : row));
+}
+function reloadBookingConflict() {
+  if (!bookingConflict.value) {
+    return;
+  }
+  applyBooking(bookingConflict.value);
+  loadServiceOptions();
+}
+async function saveBooking() {
+  if (!bookingUser.value || bookingBusy.value || optionsLoading.value || optionsError.value || bookingConflict.value) {
+    return;
+  }
+  bookingBusy.value = true;
+  bookingError.value = "";
+  try {
+    const { data } = await api.patch(`/users/${bookingUser.value.id}/booking`, bookingPayload(settings), {
+      silent: true,
+    });
+    updateUserRow(data);
+    applyBooking(data);
+    pushFlash("Настройки мастера сохранены");
+    // Filtering by the previous availability must not keep an ineligible row in view.
+    if (filters.bookable !== "") {
+      await loadUsers(1);
+    }
+  } catch (error) {
+    if (error.response?.status === 409 && error.response.data?.data) {
+      bookingConflict.value = error.response.data.data;
+      updateUserRow(bookingConflict.value);
+      bookingError.value = "Настройки изменились в другом окне. Ваш черновик не перезаписан.";
+    } else {
+      bookingError.value =
+        error.response?.data?.errors?.service_ids?.[0] ||
+        error.response?.data?.message ||
+        "Не удалось сохранить настройки мастера.";
+    }
+  } finally {
+    bookingBusy.value = false;
+  }
+}
 
 function formatDateTime(value) {
   if (!value) {
@@ -204,6 +435,7 @@ async function createUser() {
 function resetFilters() {
   filters.search = "";
   filters.role = "";
+  filters.bookable = "";
   loadUsers(1);
 }
 

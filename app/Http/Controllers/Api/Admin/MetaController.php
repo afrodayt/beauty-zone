@@ -26,12 +26,21 @@ class MetaController extends Controller
             'services' => Service::query()->where('is_active', true)->orderBy('name')->get()
                 ->map(static fn (Service $service): array => $service->only(['id', 'name', 'color', 'base_price', 'required_device_id'])),
             'devices' => Device::query()->select(['id', 'name'])->orderBy('name')->get(),
+            // New booking selectors use only bookable accounts and qualification metadata.
             'masters' => User::query()
-                // The visit/calendar selector needs only these two fields, not account login identifiers.
-                ->select(['id', 'name'])
-                ->where('role', UserRole::MASTER->value)
+                ->select(['id', 'name', 'all_services', 'qualified_service_ids'])
+                ->where('is_bookable', true)
                 ->orderBy('name')
-                ->get(),
+                ->get()
+                ->map(static fn (User $user): array => [
+                    'id' => $user->id, 'name' => $user->name,
+                    'all_services' => $user->all_services, 'service_ids' => $user->qualifiedServiceIds(),
+                ]),
+            // Filters over historical visits also need disabled/legacy masters, never login identifiers.
+            'calendar_masters' => User::query()->select(['id', 'name'])
+                ->where(static fn ($query) => $query->where('role', UserRole::MASTER->value)
+                    ->orWhere('is_bookable', true)->orWhereHas('visits'))
+                ->orderBy('name')->get(),
             'package_templates' => PackageTemplate::query()->select(['id', 'name', 'procedure_count', 'price'])->where('is_active', true)->orderBy('name')->get(),
             'active_packages' => ClientPackage::query()
                 ->select(['id', 'client_id', 'name', 'remaining_procedures', 'expires_at'])

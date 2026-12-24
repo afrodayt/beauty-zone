@@ -36,6 +36,27 @@ class User extends Authenticatable
         'remember_token',
     ];
 
+    protected static function booted(): void
+    {
+        static::creating(function (User $user): void {
+            // The account role and eligibility to perform visits are separate.
+            $user->is_bookable ??= $user->role === UserRole::MASTER;
+            $user->all_services ??= true;
+            $user->booking_version ??= 1;
+        });
+    }
+
+    /** @return list<int> */
+    public function qualifiedServiceIds(): array
+    {
+        return array_map('intval', $this->qualified_service_ids ?? []);
+    }
+
+    public function canPerformService(int $serviceId): bool
+    {
+        return $this->is_bookable && ($this->all_services || in_array($serviceId, $this->qualifiedServiceIds(), true));
+    }
+
     /**
      * Get the attributes that should be cast.
      *
@@ -47,6 +68,10 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'role' => UserRole::class,
+            'is_bookable' => 'bool',
+            'all_services' => 'bool',
+            'qualified_service_ids' => 'array',
+            'booking_version' => 'int',
         ];
     }
 

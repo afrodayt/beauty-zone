@@ -62,7 +62,7 @@ class AdminApiTest extends TestCase
             'base_price' => 100,
             'is_active' => true,
         ]);
-        $master = User::factory()->create();
+        $master = User::factory()->create(['role' => UserRole::MASTER]);
         $package = ClientPackage::query()->create([
             'client_id' => $client->id,
             'name' => 'Pack',

@@ -97,8 +97,8 @@ class AdminUserAuthorizationTest extends TestCase
             ->json('masters');
 
         $this->assertSame([
-            ['id' => $master->id, 'name' => 'Master A'],
-            ['id' => $other->id, 'name' => 'Master B'],
+            ['id' => $master->id, 'name' => 'Master A', 'all_services' => true, 'service_ids' => []],
+            ['id' => $other->id, 'name' => 'Master B', 'all_services' => true, 'service_ids' => []],
         ], $data);
         $this->getJson('/api/admin/calendar?view=day&date=2027-01-15')->assertOk();
         $this->getJson('/api/admin/clients')->assertOk();
