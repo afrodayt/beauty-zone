@@ -19,9 +19,10 @@ class PaymentStoreRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'idempotency_key' => ['required', 'uuid'],
             'client_id' => ['required', 'integer', 'exists:clients,id'],
             'visit_id' => ['nullable', 'integer', 'exists:visits,id'],
-            'amount' => ['required', 'numeric', 'min:0.01', 'max:99999999.99'],
+            'amount' => ['required', 'numeric', 'decimal:0,2', 'min:0.01', 'max:99999999.99'],
             'payment_method' => ['required', Rule::in(PaymentMethod::values())],
             'paid_at' => ['required', 'date'],
             'note' => ['nullable', 'string'],

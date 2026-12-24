@@ -6,7 +6,6 @@ use App\Enums\VisitStatus;
 use App\Models\Expense;
 use App\Models\Payment;
 use App\Models\Visit;
-use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -16,26 +15,25 @@ class FinanceService
      * @return array<string, float|int>
      */
     public function summary(
-        CarbonImmutable $fromUtc,
-        CarbonImmutable $toUtc,
+        FinancePeriod $period,
         ?int $masterId = null,
         ?int $serviceId = null,
         ?int $deviceId = null
     ): array {
         $paymentsQuery = Payment::query()
-            ->whereBetween('paid_at', [$fromUtc, $toUtc]);
+            ->where('paid_at', '>=', $period->startUtc())->where('paid_at', '<', $period->endUtc());
 
         $revenue = (float) $paymentsQuery->sum('amount');
         $checksCount = (int) $paymentsQuery->count('id');
         $expenses = (float) Expense::query()
-            ->whereBetween('date', [$fromUtc->toDateString(), $toUtc->toDateString()])
+            ->where('date', '>=', $period->startDate())->where('date', '<', $period->endDate())
             ->sum('amount');
 
         $deviceRevenue = $this->applyVisitFilters(
             Visit::query()
                 ->where('visit_status', VisitStatus::ARRIVED->value)
                 ->whereNotNull('device_id')
-                ->whereBetween('starts_at', [$fromUtc, $toUtc]),
+                ->where('starts_at', '>=', $period->startUtc())->where('starts_at', '<', $period->endUtc()),
             $masterId,
             $serviceId,
             $deviceId
@@ -55,8 +53,7 @@ class FinanceService
      * @return array<string, mixed>
      */
     public function reports(
-        CarbonImmutable $fromUtc,
-        CarbonImmutable $toUtc,
+        FinancePeriod $period,
         ?int $masterId = null,
         ?int $serviceId = null,
         ?int $deviceId = null
@@ -69,7 +66,7 @@ class FinanceService
                     DB::raw('SUM(price) as revenue'),
                 ])
                 ->where('visit_status', VisitStatus::ARRIVED->value)
-                ->whereBetween('starts_at', [$fromUtc, $toUtc])
+                ->where('starts_at', '>=', $period->startUtc())->where('starts_at', '<', $period->endUtc())
                 ->groupBy('service_id')
                 ->with('service:id,name,color'),
             $masterId,
@@ -85,7 +82,7 @@ class FinanceService
                     DB::raw('SUM(price) as revenue'),
                 ])
                 ->where('visit_status', VisitStatus::ARRIVED->value)
-                ->whereBetween('starts_at', [$fromUtc, $toUtc])
+                ->where('starts_at', '>=', $period->startUtc())->where('starts_at', '<', $period->endUtc())
                 ->groupBy('master_id')
                 ->with('master:id,name,email'),
             $masterId,
@@ -101,7 +98,7 @@ class FinanceService
                     DB::raw('SUM(price) as charges'),
                 ])
                 ->where('visit_status', VisitStatus::ARRIVED->value)
-                ->whereBetween('starts_at', [$fromUtc, $toUtc])
+                ->where('starts_at', '>=', $period->startUtc())->where('starts_at', '<', $period->endUtc())
                 ->groupBy('client_id')
                 ->with('client:id,full_name,phone'),
             $masterId,
@@ -109,15 +106,19 @@ class FinanceService
             $deviceId
         )->get();
 
-        $daily = Payment::query()
-            ->select([
-                DB::raw('DATE(paid_at) as date'),
-                DB::raw('SUM(amount) as revenue'),
-            ])
-            ->whereBetween('paid_at', [$fromUtc, $toUtc])
-            ->groupBy(DB::raw('DATE(paid_at)'))
-            ->orderBy('date')
-            ->get();
+        // Each payment belongs to the salon's civil date, even when the UTC date differs.
+        $dailyCents = [];
+        foreach (Payment::query()
+            ->where('paid_at', '>=', $period->startUtc())->where('paid_at', '<', $period->endUtc())
+            ->select(['id', 'paid_at', 'amount'])->orderBy('id')->cursor() as $payment) {
+            $date = $payment->paid_at->timezone(FinancePeriod::ZONE)->toDateString();
+            $dailyCents[$date] = ($dailyCents[$date] ?? 0) + (int) round((float) $payment->amount * 100);
+        }
+        ksort($dailyCents);
+        $daily = collect($dailyCents)->map(fn (int $cents, string $date): array => [
+            'date' => $date,
+            'revenue' => $cents / 100,
+        ])->values();
 
         return [
             'services' => $services->map(function (Visit $visit): array {
@@ -137,22 +138,17 @@ class FinanceService
                     'revenue' => round((float) $visit->revenue, 2),
                 ];
             }),
-            'clients' => $clients->map(function (Visit $visit): array {
+            'clients' => $clients->map(function (Visit $visit) use ($period): array {
                 return [
                     'client_id' => $visit->client_id,
                     'client_name' => $visit->client?->full_name,
                     'phone' => $visit->client?->phone,
                     'visits_count' => (int) $visit->visits_count,
                     'charges' => round((float) $visit->charges, 2),
-                    'payments' => $this->clientPaymentsInPeriod((int) $visit->client_id, $fromUtc, $toUtc),
+                    'payments' => $this->clientPaymentsInPeriod((int) $visit->client_id, $period),
                 ];
             }),
-            'daily_finance' => $daily->map(function (Payment $payment): array {
-                return [
-                    'date' => (string) $payment->date,
-                    'revenue' => round((float) $payment->revenue, 2),
-                ];
-            }),
+            'daily_finance' => $daily,
         ];
     }
 
@@ -167,11 +163,11 @@ class FinanceService
         return round($payments - $charges, 2);
     }
 
-    private function clientPaymentsInPeriod(int $clientId, CarbonImmutable $fromUtc, CarbonImmutable $toUtc): float
+    private function clientPaymentsInPeriod(int $clientId, FinancePeriod $period): float
     {
         return round((float) Payment::query()
             ->where('client_id', $clientId)
-            ->whereBetween('paid_at', [$fromUtc, $toUtc])
+            ->where('paid_at', '>=', $period->startUtc())->where('paid_at', '<', $period->endUtc())
             ->sum('amount'), 2);
     }
 

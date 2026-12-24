@@ -8,10 +8,16 @@
  */
 
 use App\DTO\Admin\VisitData;
+use App\Http\Controllers\Api\Admin\ExpenseController;
+use App\Http\Controllers\Api\Admin\PaymentController;
+use App\Http\Requests\Admin\ExpenseStoreRequest;
+use App\Http\Requests\Admin\PaymentStoreRequest;
 use App\Models\User;
+use App\Models\Visit;
 use App\Services\Admin\MasterScheduleService;
 use App\Services\Admin\VisitService;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Routing\Redirector;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\RaceDatabase;
 
@@ -30,6 +36,21 @@ DB::transaction(function () use ($waiterId, $visit, $readyPath, $operation): voi
         $master = User::query()->findOrFail($payload['master_id']);
         app(MasterScheduleService::class)->update($master, array_fill(0, 7, null), [], $master->schedule_version);
         echo "SCHEDULED\n";
+    } elseif ($operation === 'payment' || $operation === 'expense') {
+        $requestClass = $operation === 'payment' ? PaymentStoreRequest::class : ExpenseStoreRequest::class;
+        $request = $requestClass::create('/', 'POST', $payload);
+        $request->setContainer(app())->setRedirector(app(Redirector::class));
+        $request->validateResolved();
+        if ($operation === 'payment') {
+            app(PaymentController::class)->store($request);
+            echo "PAID\n";
+        } else {
+            app(ExpenseController::class)->store($request);
+            echo "EXPENSE\n";
+        }
+    } elseif ($operation === 'reassign') {
+        app(VisitService::class)->update(Visit::query()->findOrFail($payload['visit_id']), VisitData::fromArray($payload));
+        echo "REASSIGNED\n";
     } else {
         app(VisitService::class)->create(VisitData::fromArray($payload));
         echo "BOOKED\n";

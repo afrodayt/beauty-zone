@@ -7,26 +7,32 @@ use App\Http\Requests\Admin\ExpenseStoreRequest;
 use App\Http\Requests\Admin\ExpenseUpdateRequest;
 use App\Http\Resources\Admin\ExpenseResource;
 use App\Models\Expense;
+use App\Services\Admin\LedgerIntent;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Validation\ValidationException;
 
 class ExpenseController extends Controller
 {
     public function index(Request $request): AnonymousResourceCollection
     {
-        $from = $request->filled('from')
-            ? CarbonImmutable::parse((string) $request->string('from'))->toDateString()
-            : null;
-        $to = $request->filled('to')
-            ? CarbonImmutable::parse((string) $request->string('to'))->toDateString()
-            : null;
+        $filters = $request->validate([
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
+        $from = $filters['from'] ?? null;
+        $to = $filters['to'] ?? null;
+        if ($from !== null && $to !== null && $from > $to) {
+            throw ValidationException::withMessages(['to' => ['Неверный период.']]);
+        }
 
         $expenses = Expense::query()
             ->when($request->filled('type'), static fn ($query): mixed => $query->where('type', (string) $request->string('type')))
             ->when($from !== null, static fn ($query): mixed => $query->where('date', '>=', $from))
-            ->when($to !== null, static fn ($query): mixed => $query->where('date', '<=', $to))
+            ->when($to !== null, static fn ($query): mixed => $query->where('date', '<', CarbonImmutable::parse($to)->addDay()->toDateString()))
             ->latest('date')
             ->paginate((int) $request->integer('per_page', 20));
 
@@ -35,9 +41,12 @@ class ExpenseController extends Controller
 
     public function store(ExpenseStoreRequest $request): ExpenseResource
     {
-        $expense = Expense::query()->create([
-            ...$request->validated(),
-            'date' => CarbonImmutable::parse((string) $request->input('date'))->toDateString(),
+        $data = $request->validated();
+        $expense = LedgerIntent::create(Expense::class, strtolower($data['idempotency_key']), [
+            'type' => $data['type'],
+            'amount' => number_format((float) $data['amount'], 2, '.', ''),
+            'date' => $data['date'],
+            'note' => $data['note'] ?? null,
         ]);
 
         return new ExpenseResource($expense);

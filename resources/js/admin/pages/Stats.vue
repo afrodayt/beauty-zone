@@ -50,6 +50,16 @@
       </div>
     </div>
 
+    <div v-if="loaded && filtersChanged" class="col-12 alert alert-warning">
+      Фильтры изменены. Нажмите «Построить отчеты», чтобы обновить данные.
+    </div>
+    <div v-if="loaded && appliedPeriod" class="col-12 small fw-semibold">
+      Период данных: {{ appliedPeriod.from }} — {{ appliedPeriod.to }}
+    </div>
+    <div class="col-12 small text-secondary">
+      Оплаты, расходы, средняя оплата и финансы по дням — по всему салону. Фильтры мастера, услуги и оборудования
+      относятся только к проведённым визитам и их стоимости.
+    </div>
     <div class="col-md-3" v-for="card in summaryCards" :key="card.label">
       <div class="card shadow-sm h-100">
         <div class="card-body">
@@ -68,7 +78,7 @@
               <tr>
                 <th>Услуга</th>
                 <th>Визиты</th>
-                <th>Выручка</th>
+                <th>Стоимость визитов</th>
               </tr>
             </thead>
             <tbody>
@@ -78,7 +88,9 @@
                 <td>{{ formatMoney(item.revenue) }}</td>
               </tr>
               <tr v-if="!reports.services.length">
-                <td colspan="3" class="text-center text-secondary py-3">Нет данных</td>
+                <td colspan="3" class="text-center text-secondary py-3">
+                  {{ loaded ? "Нет данных" : "Данные не загружены" }}
+                </td>
               </tr>
             </tbody>
           </table>
@@ -95,7 +107,7 @@
               <tr>
                 <th>Мастер</th>
                 <th>Визиты</th>
-                <th>Выручка</th>
+                <th>Стоимость визитов</th>
               </tr>
             </thead>
             <tbody>
@@ -105,7 +117,9 @@
                 <td>{{ formatMoney(item.revenue) }}</td>
               </tr>
               <tr v-if="!reports.masters.length">
-                <td colspan="3" class="text-center text-secondary py-3">Нет данных</td>
+                <td colspan="3" class="text-center text-secondary py-3">
+                  {{ loaded ? "Нет данных" : "Данные не загружены" }}
+                </td>
               </tr>
             </tbody>
           </table>
@@ -115,7 +129,7 @@
 
     <div class="col-lg-7">
       <div class="card shadow-sm">
-        <div class="card-header fw-semibold">По клиентам</div>
+        <div class="card-header fw-semibold">По клиентам с проведёнными визитами</div>
         <div class="table-responsive">
           <table class="table mb-0">
             <thead>
@@ -123,7 +137,7 @@
                 <th>Клиент</th>
                 <th>Визиты</th>
                 <th>Начисления</th>
-                <th>Оплаты</th>
+                <th>Оплаты клиента (все услуги)</th>
               </tr>
             </thead>
             <tbody>
@@ -134,7 +148,9 @@
                 <td>{{ formatMoney(item.payments) }}</td>
               </tr>
               <tr v-if="!reports.clients.length">
-                <td colspan="4" class="text-center text-secondary py-3">Нет данных</td>
+                <td colspan="4" class="text-center text-secondary py-3">
+                  {{ loaded ? "Нет данных" : "Данные не загружены" }}
+                </td>
               </tr>
             </tbody>
           </table>
@@ -144,13 +160,13 @@
 
     <div class="col-lg-5">
       <div class="card shadow-sm">
-        <div class="card-header fw-semibold">Финансы по дням</div>
+        <div class="card-header fw-semibold">Полученные оплаты по дням салона</div>
         <div class="table-responsive">
           <table class="table mb-0">
             <thead>
               <tr>
                 <th>Дата</th>
-                <th>Выручка</th>
+                <th>Получено оплат</th>
               </tr>
             </thead>
             <tbody>
@@ -159,7 +175,9 @@
                 <td>{{ formatMoney(item.revenue) }}</td>
               </tr>
               <tr v-if="!reports.daily_finance.length">
-                <td colspan="2" class="text-center text-secondary py-3">Нет данных</td>
+                <td colspan="2" class="text-center text-secondary py-3">
+                  {{ loaded ? "Нет данных" : "Данные не загружены" }}
+                </td>
               </tr>
             </tbody>
           </table>
@@ -170,10 +188,11 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
+import { salonToday } from "../services/salonTime";
 import { api } from "../services/api";
 
-const today = new Date().toISOString().slice(0, 10);
+const today = salonToday();
 const firstDay = `${today.slice(0, 8)}01`;
 
 const filters = reactive({
@@ -190,6 +209,13 @@ const meta = reactive({
   devices: [],
 });
 
+const loaded = ref(false);
+const appliedPeriod = ref(null);
+const appliedFilters = ref(null);
+const filtersChanged = computed(
+  () => appliedFilters.value && JSON.stringify(filters) !== JSON.stringify(appliedFilters.value)
+);
+let requestNumber = 0;
 const summary = reactive({
   revenue: 0,
   expenses: 0,
@@ -207,12 +233,15 @@ const reports = reactive({
 });
 
 const summaryCards = computed(() => [
-  { label: "Выручка", value: `${formatMoney(summary.revenue)} EUR` },
-  { label: "Расходы", value: `${formatMoney(summary.expenses)} EUR` },
-  { label: "Прибыль", value: `${formatMoney(summary.profit)} EUR` },
-  { label: "Средний чек", value: `${formatMoney(summary.average_check)} EUR` },
-  { label: "Выручка оборудования", value: `${formatMoney(summary.device_revenue)} EUR` },
-  { label: "Количество чеков", value: summary.checks_count },
+  { label: "Получено оплат", value: !loaded.value ? "—" : `${formatMoney(summary.revenue)} EUR` },
+  { label: "Расходы", value: !loaded.value ? "—" : `${formatMoney(summary.expenses)} EUR` },
+  { label: "Разница оплат и расходов", value: !loaded.value ? "—" : `${formatMoney(summary.profit)} EUR` },
+  { label: "Средняя оплата", value: !loaded.value ? "—" : `${formatMoney(summary.average_check)} EUR` },
+  {
+    label: "Стоимость визитов на оборудовании",
+    value: !loaded.value ? "—" : `${formatMoney(summary.device_revenue)} EUR`,
+  },
+  { label: "Количество оплат", value: loaded.value ? summary.checks_count : "—" },
 ]);
 
 function formatMoney(value) {
@@ -227,9 +256,23 @@ async function loadMeta() {
 }
 
 async function loadStats() {
-  const payload = await api.get("/stats", filters);
-  Object.assign(summary, payload.summary || {});
-  Object.assign(reports, payload.reports || {});
+  const request = ++requestNumber;
+  loaded.value = false;
+  Object.assign(reports, { services: [], masters: [], clients: [], daily_finance: [] });
+  try {
+    const submitted = { ...filters };
+    const payload = await api.get("/stats", submitted);
+    if (request !== requestNumber) {
+      return;
+    }
+    Object.assign(summary, payload.summary);
+    Object.assign(reports, payload.reports);
+    appliedPeriod.value = payload.period;
+    appliedFilters.value = submitted;
+    loaded.value = true;
+  } catch {
+    // The global API handler shows the error.
+  }
 }
 
 onMounted(async () => {

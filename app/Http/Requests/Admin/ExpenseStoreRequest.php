@@ -19,9 +19,10 @@ class ExpenseStoreRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'idempotency_key' => ['required', 'uuid'],
             'type' => ['required', Rule::in(ExpenseType::values())],
-            'amount' => ['required', 'numeric', 'min:0.01', 'max:99999999.99'],
-            'date' => ['required', 'date'],
+            'amount' => ['required', 'numeric', 'decimal:0,2', 'min:0.01', 'max:99999999.99'],
+            'date' => ['required', 'date_format:Y-m-d'],
             'note' => ['nullable', 'string'],
         ];
     }
