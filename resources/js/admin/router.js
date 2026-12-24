@@ -14,6 +14,8 @@ import OperationalServices from "./pages/OperationalServices.vue";
 import SitePrices from "./pages/SitePrices.vue";
 import SiteServiceContents from "./pages/SiteServiceContents.vue";
 import SiteServices from "./pages/SiteServices.vue";
+import ShopProducts from "./pages/ShopProducts.vue";
+import ShopReservations from "./pages/ShopReservations.vue";
 
 export function createRouter() {
   return createVueRouter({
@@ -59,6 +61,20 @@ export function createRouter() {
             name: "operational-services",
             component: OperationalServices,
             meta: { breadcrumb: "Справочник услуг" },
+          },
+          {
+            path: "/products",
+            name: "shop-products",
+            component: ShopProducts,
+            meta: { breadcrumb: "Товары" },
+            beforeEnter: () => (window.__ADMIN_USER__?.role === "ADMIN" ? true : { name: "clients" }),
+          },
+          {
+            path: "/reservations",
+            name: "shop-reservations",
+            component: ShopReservations,
+            meta: { breadcrumb: "Резервы" },
+            beforeEnter: () => (window.__ADMIN_USER__?.role === "ADMIN" ? true : { name: "clients" }),
           },
           { path: "/stats", name: "stats", component: Stats, meta: { breadcrumb: "Отчеты" } },
           { path: "/finance", name: "finance", component: Finance, meta: { breadcrumb: "Финансы" } },

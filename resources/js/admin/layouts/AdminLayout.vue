@@ -68,6 +68,9 @@ const navItems = [
         { to: "/prices", label: "Услуги и цены", icon: "bi-tags" },
         { to: "/services", label: "Справочник услуг", icon: "bi-list-task" },
         { to: "/users", label: "Пользователи", icon: "bi-people-fill" },
+
+        { to: "/products", label: "Товары", icon: "bi-bag" },
+        { to: "/reservations", label: "Резервы", icon: "bi-bag-check" },
       ]
     : []),
   { to: "/clients", label: "Клиенты", icon: "bi-people" },
