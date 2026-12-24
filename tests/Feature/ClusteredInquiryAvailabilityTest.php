@@ -132,6 +132,50 @@ class ClusteredInquiryAvailabilityTest extends TestCase
         $this->assertSame(['2027-01-19'], $this->dates());
     }
 
+    public function test_flexible_middle_request_fits_between_two_device_constrained_edges(): void
+    {
+        $shift = array_fill(0, 7, ['start' => '09:00', 'end' => '11:00']);
+        $third = User::factory()->create(['role' => UserRole::MASTER]);
+        foreach ([$this->a, $this->b, $third] as $master) {
+            $master->forceFill(['weekly_schedule' => $shift])->save();
+        }
+        $otherDevice = Device::query()->create(['name' => 'Synthetic endosphere', 'cost' => 0]);
+        $endosphere = Service::query()->create(['name' => 'Endosphere', 'code' => 'endosphere', 'duration_minutes' => 90,
+            'base_price' => 20, 'required_device_id' => $otherDevice->id]);
+        $this->laser->update(['duration_minutes' => 90]);
+        // Laser is free only 09:00–09:30; Endosphere only 10:30–11:00.
+        $this->actingAs($this->admin)->postJson('/api/admin/visits', [
+            ...$this->visit('2027-01-20', $this->b, $this->laser), 'starts_at' => '2027-01-20T09:30:00+01:00',
+        ])->assertOk();
+        $this->postJson('/api/admin/visits', $this->visit('2027-01-20', $third, $endosphere))->assertOk();
+        $this->laser->update(['duration_minutes' => 30]);
+        $endosphere->update(['duration_minutes' => 30]);
+        // Actual visits continue to occupy the machines; only A remains bookable.
+        foreach ([$this->b, $third] as $master) {
+            $master->forceFill(['is_bookable' => false])->save();
+        }
+        $this->postJson('/objednavka', $this->payload('2027-01-20'))->assertCreated();
+        $this->postJson('/objednavka', $this->payload('2027-01-20', 'endosphere'))->assertCreated();
+        // A 60-minute brow procedure fits 09:30–10:30, not at either edge.
+        $this->assertSame(['2027-01-20'], $this->dates('brow-tint-shaping'));
+        $this->postJson('/objednavka', $this->payload('2027-01-20', 'brow-tint-shaping'))->assertCreated();
+        $this->assertDatabaseCount('site_inquiries', 3);
+    }
+
+    public function test_unresolved_search_limit_on_anchor_does_not_open_neighboring_dates(): void
+    {
+        // Existing legacy workload over the guarded search size is unknown, not full.
+        for ($i = 0; $i < 257; $i++) {
+            DB::table('site_inquiries')->insert(['idempotency_key' => (string) Str::uuid(), 'request_hash' => str_repeat('a', 64),
+                'service_id' => 'brow-tint-shaping', 'service_name' => 'Synthetic', 'name' => 'Synthetic', 'phone' => '+421900000002',
+                'preferred_date' => '2027-01-20', 'status' => 'NEW', 'created_at' => now(), 'updated_at' => now()]);
+        }
+        $this->assertSame([], $this->dates('brow-tint-shaping'));
+        $this->postJson('/objednavka', $this->payload('2027-01-19', 'brow-tint-shaping'))->assertUnprocessable()->assertJsonValidationErrors('preferred_date');
+        $this->assertDatabaseCount('site_inquiries', 257);
+        $this->assertCount(7, $this->dates('brow-tint-shaping', '2027-01-25'));
+    }
+
     public function test_fragmented_shared_device_gaps_cannot_fit_contiguous_duration(): void
     {
         $week = array_fill(0, 7, ['start' => '09:00', 'end' => '11:00']);
