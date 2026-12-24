@@ -46,6 +46,24 @@ class Service extends Model
     }
 
     /**
+     * Revision of the fields editable in the operational catalog. Apparatus assignment is a separate
+     * operation and must not invalidate an ordinary form, or silently refresh its revision.
+     */
+    public function operationalRevision(): string
+    {
+        return hash('sha256', json_encode([
+            $this->id,
+            $this->code,
+            $this->name,
+            $this->color,
+            $this->duration_minutes,
+            $this->base_price,
+            $this->is_active,
+            $this->trashed(),
+        ], JSON_THROW_ON_ERROR));
+    }
+
+    /**
      * Duration a visit booked now gets.
      */
     public function bookingMinutes(): int

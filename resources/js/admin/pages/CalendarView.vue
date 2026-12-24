@@ -55,7 +55,7 @@
             </div>
             <div class="col-md-3">
               <label class="form-label">Услуга</label>
-              <select v-model.number="quickForm.service_id" class="form-select" required>
+              <select v-model.number="quickForm.service_id" class="form-select" required @change="applyQuickPrice">
                 <option value="">Выберите услугу</option>
                 <option v-for="service in services" :key="service.id" :value="service.id">
                   {{ service.name }}
@@ -180,6 +180,10 @@ const quickRequiredDevice = computed(() => {
   const service = services.value.find((item) => item.id === quickForm.service_id);
   return devices.value.find((item) => item.id === service?.required_device_id) || null;
 });
+
+function applyQuickPrice() {
+  quickForm.price = Number(services.value.find((service) => service.id === quickForm.service_id)?.base_price ?? 0);
+}
 
 async function loadMeta() {
   const payload = await api.get("/meta");

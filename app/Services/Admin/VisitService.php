@@ -35,6 +35,7 @@ class VisitService
     {
         return DB::transaction(function () use ($data): Visit {
             $service = $this->lockService($data->serviceId);
+            $this->ensureServiceActive($service);
             $deviceId = $service->required_device_id ?? $data->deviceId;
             $devices = $this->lockMasterAndDevices($data->masterId, [$deviceId]);
             $minutes = $service->bookingMinutes();
@@ -73,6 +74,9 @@ class VisitService
             $visit = Visit::query()->lockForUpdate()->findOrFail($visit->id);
 
             $serviceChanged = $visit->service_id !== $service->id;
+            if ($serviceChanged) {
+                $this->ensureServiceActive($service);
+            }
             $deviceId = $this->deviceAfterUpdate($visit, $data, $service);
             $minutes = $serviceChanged ? $service->bookingMinutes() : $visit->duration_minutes;
 
@@ -142,6 +146,13 @@ class VisitService
             'master_comment' => $data->masterComment,
             'deduct_from_package' => $data->deductFromPackage,
         ];
+    }
+
+    private function ensureServiceActive(Service $service): void
+    {
+        if (! $service->is_active || $service->trashed()) {
+            throw ValidationException::withMessages(['service_id' => ['Услуга отключена. Выберите активную услугу.']]);
+        }
     }
 
     /**

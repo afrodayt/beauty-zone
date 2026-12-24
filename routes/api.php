@@ -31,6 +31,8 @@ Route::prefix('admin')->middleware(['web', 'auth'])->name('admin.')->group(funct
 
     Route::apiResource('clients', ClientController::class);
     Route::apiResource('services', ServiceController::class);
+    Route::post('services/{service}/restore', [ServiceController::class, 'restore'])
+        ->withTrashed()->name('services.restore');
     Route::patch('services/{service}/required-device', [ServiceController::class, 'updateRequiredDevice'])
         ->name('services.required-device.update');
     Route::apiResource('devices', DeviceController::class);

@@ -80,8 +80,13 @@
             </div>
             <div class="col-md-6">
               <label class="form-label">Услуга</label>
-              <select v-model.number="form.service_id" class="form-select" required>
+              <select v-model.number="form.service_id" class="form-select" required @change="applyManualPrice">
                 <option value="">Выберите услугу</option>
+                <option
+                  v-if="savedVisit && !meta.services.some((service) => service.id === savedVisit.service_id)"
+                  :value="savedVisit.service_id">
+                  {{ savedVisit.service?.name || "Услуга" }} (отключена)
+                </option>
                 <option v-for="service in meta.services" :key="service.id" :value="service.id">
                   {{ service.name }}
                 </option>
@@ -281,6 +286,12 @@ const selectedClientPhoneLink = computed(() => phoneToTelHref(selectedClient.val
 
 // The visit as it was opened for editing.
 const savedVisit = ref(null);
+
+function applyManualPrice() {
+  if (!isEdit.value && !inquiryId.value) {
+    form.price = Number(meta.services.find((service) => service.id === form.service_id)?.base_price ?? 0);
+  }
+}
 
 function requiredDeviceOf(serviceId) {
   return meta.services.find((service) => service.id === serviceId)?.required_device_id || null;
