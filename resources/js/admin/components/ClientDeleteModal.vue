@@ -1,23 +1,27 @@
 <template>
   <BaseModal
     id="client-delete-modal"
-    title="Удаление клиента"
+    title="Архивирование клиента"
     size="sm"
     static-backdrop
     ref="modalRef"
     @closed="handleModalClosed">
     <p class="mb-2">
-      Вы действительно хотите удалить клиента
+      Переместить в архив клиента
       <strong>{{ clientName || `#${selectedClientId}` }}</strong>
       ?
     </p>
-    <p class="mb-0 text-secondary small">Действие необратимо.</p>
+    <p class="text-secondary small">
+      История и платежи сохранятся. Клиента можно восстановить из архива. Предстоящий визит нужно сначала отменить или
+      перенести.
+    </p>
+    <div v-if="errorMessage" class="alert alert-danger mb-0" role="alert">{{ errorMessage }}</div>
 
     <template #footer>
       <button class="btn btn-outline-secondary" type="button" :disabled="loading" @click="close">Отмена</button>
       <button class="btn btn-danger" type="button" :disabled="loading || !selectedClientId" @click="deleteClient">
-        <i class="bi bi-trash me-1" />
-        Удалить
+        <i class="bi bi-archive me-1" />
+        Архивировать
       </button>
     </template>
   </BaseModal>
@@ -34,10 +38,15 @@ const emit = defineEmits(["deleted"]);
 
 const modalRef = ref(null);
 const loading = ref(false);
+const errorMessage = ref("");
+let generation = 0;
 const selectedClientId = ref(null);
 const clientName = ref("");
 
 function open(clientId, fullName = "") {
+  generation++;
+  loading.value = false;
+  errorMessage.value = "";
   selectedClientId.value = clientId;
   clientName.value = fullName;
   modalRef.value?.open();
@@ -62,18 +71,32 @@ async function deleteClient() {
     return;
   }
 
+  const id = selectedClientId.value;
+  const current = generation;
   loading.value = true;
+  errorMessage.value = "";
   try {
-    await api.delete(`/clients/${selectedClientId.value}`);
-    pushFlash("Клиент удален");
-    emit("deleted", selectedClientId.value);
-    close();
+    await api.delete(`/clients/${id}`);
+    if (current === generation) {
+      pushFlash("Клиент архивирован");
+      emit("deleted", id);
+      close();
+    }
+  } catch (error) {
+    if (current === generation) {
+      errorMessage.value = error.response?.data?.message || "Не удалось архивировать клиента.";
+    }
   } finally {
-    loading.value = false;
+    if (current === generation) {
+      loading.value = false;
+    }
   }
 }
 
 function handleModalClosed() {
+  generation++;
+  loading.value = false;
+  errorMessage.value = "";
   selectedClientId.value = null;
   clientName.value = "";
 }
@@ -83,6 +106,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  generation++;
   eventBus.$off(events.SHOW_CLIENT_DELETE_MODAL, handleOpenEvent);
 });
 </script>

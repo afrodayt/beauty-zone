@@ -5,7 +5,7 @@
         <div class="card shadow-sm">
           <div class="card-body">
             <div class="row g-2 align-items-end">
-              <div class="col-md-5">
+              <div class="col-md-3">
                 <label class="form-label">Поиск</label>
                 <input
                   v-model="filters.search"
@@ -23,7 +23,14 @@
                   </option>
                 </select>
               </div>
-              <div class="col-md-4 d-flex gap-2">
+              <div v-if="isAdmin" class="col-md-3">
+                <label class="form-label">Карточки</label>
+                <select v-model="filters.archive" class="form-select" @change="loadClients(1)">
+                  <option value="0">Текущие</option>
+                  <option value="1">Архив</option>
+                </select>
+              </div>
+              <div class="col-md-3 d-flex gap-2">
                 <button class="btn btn-primary" type="button" :disabled="loading" @click="loadClients(1)">
                   <i class="bi bi-search me-1" />
                   Применить
@@ -76,6 +83,7 @@
                   </td>
                   <td>
                     <ClientStatusBadge :status="client.status" />
+                    <span v-if="client.is_archived" class="badge text-bg-secondary ms-1">Архив</span>
                   </td>
                   <td>{{ client.balance_eur.toFixed(2) }}</td>
                   <td class="text-end">
@@ -88,6 +96,7 @@
                       </RouterLink>
                       <button
                         type="button"
+                        v-if="!client.is_archived"
                         class="btn btn-sm btn-outline-primary"
                         title="Редактировать клиента"
                         @click="openEditModal(client.id)">
@@ -95,10 +104,19 @@
                       </button>
                       <button
                         type="button"
+                        v-if="isAdmin && !client.is_archived"
                         class="btn btn-sm btn-outline-danger"
-                        title="Удалить клиента"
+                        title="Архивировать клиента"
                         @click="openDeleteModal(client)">
-                        <i class="bi bi-trash" />
+                        <i class="bi bi-archive" />
+                      </button>
+                      <button
+                        v-if="isAdmin && client.is_archived"
+                        class="btn btn-sm btn-outline-success"
+                        type="button"
+                        :disabled="restoring"
+                        @click="restoreClient(client)">
+                        Восстановить
                       </button>
                     </div>
                   </td>
@@ -136,13 +154,14 @@
 </template>
 
 <script setup>
-import { nextTick, onMounted, reactive, ref, watch } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import ClientCreateModal from "../components/ClientCreateModal.vue";
 import ClientDeleteModal from "../components/ClientDeleteModal.vue";
 import ClientEditModal from "../components/ClientEditModal.vue";
 import ClientStatusBadge from "../components/ClientStatusBadge.vue";
 import { api } from "../services/api";
+import { pushFlash } from "../services/flash";
 import { eventBus, events } from "../services/eventBus";
 import { enumLabel } from "../services/labels";
 import { phoneToTelHref } from "../services/phone";
@@ -150,6 +169,10 @@ import { phoneToTelHref } from "../services/phone";
 const route = useRoute();
 const router = useRouter();
 const loading = ref(false);
+const restoring = ref(false);
+const isAdmin = (window.__ADMIN_USER__ || {}).role === "ADMIN";
+let listGeneration = 0;
+let editRequest = 0;
 const statuses = ref(["NEW", "ACTIVE", "LOST"]);
 const clients = ref([]);
 const meta = ref({
@@ -161,6 +184,7 @@ const meta = ref({
 const filters = reactive({
   search: "",
   status: "",
+  archive: "0",
 });
 
 async function loadMeta() {
@@ -169,22 +193,42 @@ async function loadMeta() {
 }
 
 async function loadClients(page = 1) {
+  const request = ++listGeneration;
   loading.value = true;
   try {
     const payload = await api.get("/clients", {
       ...filters,
       page,
     });
-    clients.value = payload.data || [];
-    meta.value = payload.meta || meta.value;
+    if (request === listGeneration) {
+      clients.value = payload.data || [];
+      meta.value = payload.meta || meta.value;
+    }
   } finally {
-    loading.value = false;
+    if (request === listGeneration) {
+      loading.value = false;
+    }
+  }
+}
+
+async function restoreClient(client) {
+  if (!isAdmin || restoring.value || !client.is_archived) {
+    return;
+  }
+  restoring.value = true;
+  try {
+    await api.post(`/clients/${client.id}/restore`);
+    pushFlash("Клиент восстановлен");
+    handleClientDeleted();
+  } finally {
+    restoring.value = false;
   }
 }
 
 function resetFilters() {
   filters.search = "";
   filters.status = "";
+  filters.archive = "0";
   loadClients(1);
 }
 
@@ -204,6 +248,7 @@ function openDeleteModal(client) {
 }
 
 async function handleClientCreated(createdClient) {
+  filters.archive = "0";
   await loadClients(1);
 
   const clientId = Number(createdClient?.id);
@@ -242,11 +287,19 @@ async function handleEditClientFromQuery(queryValue) {
 
   // Drop the query first: a route change closes open modals (useModal), and a close that lands
   // during Bootstrap's show transition is ignored, leaving the card open and impossible to close.
+  const request = ++editRequest;
   const nextQuery = { ...route.query };
   delete nextQuery.edit_client_id;
   await router.replace({ path: route.path, query: nextQuery });
   await nextTick();
 
-  openEditModal(clientId);
+  if (request === editRequest && route.name === "clients") {
+    openEditModal(clientId);
+  }
 }
+
+onBeforeUnmount(() => {
+  listGeneration++;
+  editRequest++;
+});
 </script>

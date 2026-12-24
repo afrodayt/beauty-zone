@@ -49,6 +49,12 @@
               <label class="form-label">Клиент</label>
               <select v-model.number="form.client_id" class="form-select" required>
                 <option value="">Выберите клиента</option>
+                <option
+                  v-if="legacyClient"
+                  :value="legacyClient.id"
+                  :disabled="legacyClient.is_archived && form.client_id !== legacyClient.id">
+                  {{ legacyClient.full_name || "Прежний клиент" }}{{ legacyClient.is_archived ? " (архив)" : "" }}
+                </option>
                 <option v-for="client in meta.clients" :key="client.id" :value="client.id">
                   {{ client.full_name }} ({{ client.phone }})
                 </option>
@@ -289,12 +295,18 @@ const filteredPackages = computed(() =>
 );
 
 const selectedClient = computed(
-  () => meta.clients.find((client) => Number(client.id) === Number(form.client_id)) || null
+  () =>
+    meta.clients.find((client) => Number(client.id) === Number(form.client_id)) ||
+    (Number(legacyClient.value?.id) === Number(form.client_id) ? legacyClient.value : null)
 );
 const selectedClientPhoneLink = computed(() => phoneToTelHref(selectedClient.value?.phone));
 
 // The visit as it was opened for editing.
 const savedVisit = ref(null);
+const legacyClient = computed(() => {
+  const client = savedVisit.value?.client;
+  return client && !meta.clients.some((item) => item.id === client.id) ? client : null;
+});
 const selectableMasters = computed(() =>
   !form.service_id || meta.services.some((service) => service.id === form.service_id)
     ? eligibleMasters(meta.masters, form.service_id)

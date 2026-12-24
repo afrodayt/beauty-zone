@@ -16,11 +16,12 @@ class VisitResource extends JsonResource
         return [
             'id' => $this->id,
             'client_id' => $this->client_id,
-            'client' => $this->whenLoaded('client', fn (): array => [
+            'client' => $this->whenLoaded('client', fn () => $this->client ? [
                 'id' => $this->client->id,
                 'full_name' => $this->client->full_name,
                 'phone' => $this->client->phone,
-            ]),
+                'is_archived' => $this->client->trashed(),
+            ] : null),
             'service_id' => $this->service_id,
             'service' => $this->whenLoaded('service', fn () => $this->service ? [
                 'id' => $this->service->id,

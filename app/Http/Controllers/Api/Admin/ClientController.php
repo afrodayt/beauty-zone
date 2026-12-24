@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Admin;
 
 use App\DTO\Admin\ClientData;
 use App\Enums\ClientStatus;
+use App\Enums\VisitStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ClientStoreRequest;
 use App\Http\Requests\Admin\ClientUpdateRequest;
@@ -12,33 +13,44 @@ use App\Http\Resources\Admin\ClientResource;
 use App\Http\Resources\Admin\PaymentResource;
 use App\Http\Resources\Admin\VisitResource;
 use App\Models\Client;
+use App\Models\Service;
+use App\Models\Visit;
+use App\Services\Admin\ClientPhone;
 use App\Services\Admin\FinanceService;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 
 class ClientController extends Controller
 {
-    public function __construct(private readonly FinanceService $financeService)
-    {
-    }
+    private const HISTORY_PAGE_SIZE = 30;
+
+    public function __construct(private readonly FinanceService $financeService, private readonly ClientPhone $phones) {}
 
     public function index(Request $request): AnonymousResourceCollection
     {
         $search = trim((string) $request->string('search', ''));
         $status = $request->string('status')->toString();
+        $archive = $request->boolean('archive');
+        if ($archive) {
+            Gate::authorize('manage-client-archive');
+        }
 
         $clients = Client::query()
+            ->when($archive, static fn ($query) => $query->onlyTrashed())
+            ->withMax(['visits as actual_last_visit_at' => self::arrivedVisits(...)], 'starts_at')
             ->when($search !== '', static function ($query) use ($search): void {
                 $query->where(function ($subQuery) use ($search): void {
-                    $subQuery
-                        ->where('full_name', 'like', "%{$search}%")
+                    $subQuery->where('full_name', 'like', "%{$search}%")
                         ->orWhere('phone', 'like', "%{$search}%");
                 });
             })
             ->when($status !== '', static fn ($query): mixed => $query->where('status', $status))
-            ->orderByDesc('updated_at')
-            ->paginate((int) $request->integer('per_page', 20));
+            ->orderByDesc('updated_at')->orderByDesc('id')
+            ->paginate(max(1, min(100, (int) $request->integer('per_page', 20))));
 
         $clients->getCollection()->transform(function (Client $client): Client {
             $client->setAttribute('balance_eur', $this->financeService->clientBalance($client->id));
@@ -47,6 +59,13 @@ class ClientController extends Controller
         });
 
         return ClientResource::collection($clients);
+    }
+
+    public function phoneMatches(Request $request): JsonResponse
+    {
+        $data = $request->validate(['phone' => ['required', 'string', 'max:50'], 'exclude_id' => ['nullable', 'integer']]);
+
+        return response()->json($this->phones->matches($data['phone'], isset($data['exclude_id']) ? (int) $data['exclude_id'] : null));
     }
 
     public function store(ClientStoreRequest $request): ClientResource
@@ -59,62 +78,121 @@ class ClientController extends Controller
         $client = Client::query()->create($this->mapClientData($data));
         $client->setAttribute('balance_eur', 0);
 
-        return new ClientResource($client);
+        return (new ClientResource($client))->additional(['meta' => [
+            'phone_matches' => $this->phones->matches($client->phone, $client->id),
+        ]]);
     }
 
-    public function show(Client $client): JsonResponse
+    public function show(Request $request, Client $client): JsonResponse
     {
-        $client->setAttribute('balance_eur', $this->financeService->clientBalance($client->id));
+        $this->addSummary($client);
 
         $visits = $client->visits()
             ->with(['service', 'device', 'master', 'clientPackage', 'packageRedemption'])
-            ->latest('starts_at')
-            ->limit(30)
-            ->get();
+            ->latest('starts_at')->orderByDesc('id')
+            ->paginate(self::HISTORY_PAGE_SIZE, ['*'], 'visits_page', max(1, $request->integer('visits_page', 1)));
 
         $payments = $client->payments()
             ->with('visit:id,starts_at')
-            ->latest('paid_at')
-            ->limit(30)
-            ->get();
+            ->latest('paid_at')->orderByDesc('id')
+            ->paginate(self::HISTORY_PAGE_SIZE, ['*'], 'payments_page', max(1, $request->integer('payments_page', 1)));
 
-        $packages = $client->clientPackages()
-            ->with('template:id,name')
-            ->latest('created_at')
-            ->get();
+        $packages = $client->clientPackages()->with('template:id,name')->latest('created_at')->get();
 
+        // Keep the existing arrays intact for the modal and other readers; metadata is separate.
         return response()->json([
             'client' => new ClientResource($client),
-            'visits' => VisitResource::collection($visits),
-            'payments' => PaymentResource::collection($payments),
+            'visits' => VisitResource::collection($visits->getCollection()),
+            'payments' => PaymentResource::collection($payments->getCollection()),
             'packages' => ClientPackageResource::collection($packages),
+            'history_meta' => [
+                'visits' => $this->pageMeta($visits),
+                'payments' => $this->pageMeta($payments),
+            ],
         ]);
     }
 
-    public function update(ClientUpdateRequest $request, Client $client): ClientResource
+    public function update(ClientUpdateRequest $request, Client $client): ClientResource|JsonResponse
     {
-        $data = ClientData::fromArray([
-            ...$request->validated(),
-            'status' => $request->input('status', $client->status->value),
-        ]);
+        return DB::transaction(function () use ($request, $client): ClientResource|JsonResponse {
+            $current = Client::query()->lockForUpdate()->findOrFail($client->id);
 
-        $client->fill($this->mapClientData($data));
-        $client->save();
-        $client->setAttribute('balance_eur', $this->financeService->clientBalance($client->id));
+            if (! hash_equals($current->profileRevision(), $request->validated('revision'))) {
+                return (new ClientResource($this->addSummary($current)))->additional([
+                    'message' => 'Карточка уже изменена. Загрузите актуальные данные перед сохранением.',
+                ])->response()->setStatusCode(409);
+            }
 
-        return new ClientResource($client);
+            $data = ClientData::fromArray([
+                ...$request->validated(),
+                'status' => $request->input('status', $current->status->value),
+            ]);
+            $current->fill($this->mapClientData($data))->save();
+
+            return (new ClientResource($this->addSummary($current->refresh())))->additional(['meta' => [
+                'phone_matches' => $this->phones->matches($current->phone, $current->id),
+            ]]);
+        }, 3);
     }
 
     public function destroy(Client $client): JsonResponse
     {
-        $client->delete();
+        Gate::authorize('manage-client-archive');
 
-        return response()->json(['message' => 'Client deleted']);
+        return DB::transaction(function () use ($client): JsonResponse {
+            // VisitService locks the same client before changing any visit for this client.
+            $current = Client::query()->lockForUpdate()->findOrFail($client->id);
+            $now = now('UTC')->toImmutable();
+            $liveVisit = Visit::query()
+                ->where('client_id', $current->id)
+                ->whereIn('visit_status', VisitStatus::occupying())
+                ->where('starts_at', '>', $now->subMinutes(Service::MAX_DURATION_MINUTES))
+                ->orderBy('starts_at')->lockForUpdate()->get()
+                ->first(static fn (Visit $visit): bool => $visit->endsAt()->gt($now));
+
+            abort_if($liveVisit !== null, 409, 'У клиента есть предстоящий или текущий визит. Сначала отмените или перенесите запись, затем архивируйте клиента.');
+
+            $current->delete();
+
+            return response()->json(['message' => 'Клиент архивирован. История сохранена.']);
+        }, 3);
     }
 
-    /**
-     * @return array<string, mixed>
-     */
+    public function restore(Client $client): ClientResource
+    {
+        Gate::authorize('manage-client-archive');
+
+        return DB::transaction(function () use ($client): ClientResource {
+            $current = Client::withTrashed()->lockForUpdate()->findOrFail($client->id);
+            if ($current->trashed()) {
+                $current->restore();
+            }
+
+            return new ClientResource($this->addSummary($current->refresh()));
+        }, 3);
+    }
+
+    private static function arrivedVisits($query): void
+    {
+        $query->where('visit_status', VisitStatus::ARRIVED->value);
+    }
+
+    /** Old persisted summaries may already be wrong; read the actual maximum without rewriting history. */
+    private function addSummary(Client $client): Client
+    {
+        $client->loadMax(['visits as actual_last_visit_at' => self::arrivedVisits(...)], 'starts_at');
+        $client->setAttribute('balance_eur', $this->financeService->clientBalance($client->id));
+
+        return $client;
+    }
+
+    /** @return array{total: int, per_page: int, current_page: int, last_page: int} */
+    private function pageMeta(LengthAwarePaginator $paginator): array
+    {
+        return ['total' => $paginator->total(), 'per_page' => $paginator->perPage(), 'current_page' => $paginator->currentPage(), 'last_page' => $paginator->lastPage()];
+    }
+
+    /** @return array<string, mixed> */
     private function mapClientData(ClientData $data): array
     {
         return [

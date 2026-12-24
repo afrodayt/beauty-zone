@@ -66,7 +66,7 @@ class VisitRaceTest extends TestCase
         ]);
         // Committed before any test transaction starts: the worker must see its master and client.
         $this->workerVisit = $this->visit();
-        $this->actingAs(User::factory()->create());
+        $this->actingAs(User::factory()->create(['role' => UserRole::ADMIN]));
     }
 
     protected function tearDown(): void
@@ -94,6 +94,14 @@ class VisitRaceTest extends TestCase
         $this->postJson('/api/admin/visits', $visit)->assertUnprocessable()->assertJsonValidationErrors('starts_at');
 
         $this->assertOnlyTheWorkerBooked();
+    }
+
+    public function test_archive_waiting_for_booking_refuses_upcoming_visit(): void
+    {
+        $this->startWorker();
+        $this->deleteJson('/api/admin/clients/'.$this->workerVisit['client_id'])->assertConflict();
+        $this->assertOnlyTheWorkerBooked();
+        $this->assertDatabaseHas('clients', ['id' => $this->workerVisit['client_id'], 'deleted_at' => null]);
     }
 
     public function test_booking_waiting_for_a_just_changed_master_schedule_is_refused(): void

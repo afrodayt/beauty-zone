@@ -11,65 +11,88 @@
       Загрузка данных клиента...
     </div>
 
-    <div v-else-if="!selectedClientId" class="text-secondary">Клиент не выбран.</div>
+    <div v-else-if="loadError" class="alert alert-danger" role="alert">
+      {{ loadError }}
+      <button class="btn btn-sm btn-outline-danger ms-2" type="button" @click="loadClient(selectedClientId)">
+        Повторить
+      </button>
+    </div>
+    <div v-else-if="!loaded" class="text-secondary">Клиент не выбран.</div>
 
     <div v-else class="row g-4">
+      <div v-if="payload.client.is_archived" class="col-12">
+        <div class="alert alert-secondary mb-0">
+          Клиент в архиве. История доступна для просмотра. Для записи восстановите карточку.
+        </div>
+      </div>
       <div class="col-lg-5">
         <h6 class="mb-3">Данные клиента</h6>
         <form class="row g-2" @submit.prevent="saveClient">
-          <div class="col-12">
-            <label class="form-label">ФИО</label>
-            <input v-model="form.full_name" type="text" class="form-control" required />
-          </div>
-          <div class="col-12">
-            <label class="form-label">Телефон</label>
-            <div class="input-group">
-              <input v-model="form.phone" type="text" class="form-control" required />
-              <a v-if="phoneLink" :href="phoneLink" class="btn btn-outline-success" title="Позвонить клиенту">
-                <i class="bi bi-telephone" />
-              </a>
+          <fieldset class="row g-2 m-0 p-0" :disabled="saving || payload.client.is_archived">
+            <div class="col-12">
+              <label class="form-label">ФИО</label>
+              <input v-model="form.full_name" type="text" class="form-control" required />
             </div>
-          </div>
-          <div class="col-md-6">
-            <label class="form-label">Дата рождения</label>
-            <input v-model="form.birth_date" type="date" class="form-control" />
-          </div>
-          <div class="col-md-6">
-            <label class="form-label">Статус</label>
-            <select v-model="form.status" class="form-select" required>
-              <option v-for="status in statuses" :key="status" :value="status">
-                {{ enumLabel(status) }}
-              </option>
-            </select>
-            <div class="mt-2">
-              <ClientStatusBadge :status="form.status" />
+            <div class="col-12">
+              <label class="form-label">Телефон</label>
+              <div class="input-group">
+                <input v-model="form.phone" type="text" class="form-control" required />
+                <a v-if="phoneLink" :href="phoneLink" class="btn btn-outline-success" title="Позвонить клиенту">
+                  <i class="bi bi-telephone" />
+                </a>
+              </div>
             </div>
-          </div>
-          <div class="col-12">
-            <label class="form-label">Заметки</label>
-            <textarea v-model="form.notes" class="form-control" rows="3" />
-          </div>
-          <div class="col-12">
-            <div class="form-check">
-              <input id="contra_pregnancy" v-model="form.contra_pregnancy" class="form-check-input" type="checkbox" />
-              <label class="form-check-label" for="contra_pregnancy">Беременность</label>
+            <div class="col-md-6">
+              <label class="form-label">Дата рождения</label>
+              <input v-model="form.birth_date" type="date" class="form-control" />
             </div>
-            <div class="form-check">
-              <input id="contra_allergy" v-model="form.contra_allergy" class="form-check-input" type="checkbox" />
-              <label class="form-check-label" for="contra_allergy">Аллергия</label>
+            <div class="col-md-6">
+              <label class="form-label">Статус</label>
+              <select v-model="form.status" class="form-select" required>
+                <option v-for="status in statuses" :key="status" :value="status">
+                  {{ enumLabel(status) }}
+                </option>
+              </select>
+              <div class="mt-2">
+                <ClientStatusBadge :status="form.status" />
+              </div>
             </div>
-            <div class="form-check">
-              <input
-                id="contra_skin_damage"
-                v-model="form.contra_skin_damage"
-                class="form-check-input"
-                type="checkbox" />
-              <label class="form-check-label" for="contra_skin_damage">Повреждение кожи</label>
+            <div class="col-12">
+              <label class="form-label">Заметки</label>
+              <textarea v-model="form.notes" class="form-control" rows="3" />
             </div>
-            <div class="form-check">
-              <input id="contra_varicose" v-model="form.contra_varicose" class="form-check-input" type="checkbox" />
-              <label class="form-check-label" for="contra_varicose">Варикоз</label>
+            <div class="col-12">
+              <div class="form-check">
+                <input id="contra_pregnancy" v-model="form.contra_pregnancy" class="form-check-input" type="checkbox" />
+                <label class="form-check-label" for="contra_pregnancy">Беременность</label>
+              </div>
+              <div class="form-check">
+                <input id="contra_allergy" v-model="form.contra_allergy" class="form-check-input" type="checkbox" />
+                <label class="form-check-label" for="contra_allergy">Аллергия</label>
+              </div>
+              <div class="form-check">
+                <input
+                  id="contra_skin_damage"
+                  v-model="form.contra_skin_damage"
+                  class="form-check-input"
+                  type="checkbox" />
+                <label class="form-check-label" for="contra_skin_damage">Повреждение кожи</label>
+              </div>
+              <div class="form-check">
+                <input id="contra_varicose" v-model="form.contra_varicose" class="form-check-input" type="checkbox" />
+                <label class="form-check-label" for="contra_varicose">Варикоз</label>
+              </div>
             </div>
+          </fieldset>
+          <div v-if="saveError" class="alert alert-danger mt-2 mb-0" role="alert">
+            {{ saveError }}
+            <button
+              v-if="conflict"
+              type="button"
+              class="btn btn-outline-danger btn-sm d-block mt-2"
+              @click="loadClient(selectedClientId)">
+              Загрузить актуальные данные (сбросить черновик)
+            </button>
           </div>
         </form>
       </div>
@@ -125,7 +148,10 @@
       </div>
 
       <div class="col-lg-6">
-        <h6 class="mb-2">Визиты</h6>
+        <h6 class="mb-2">
+          Визиты — последние {{ payload.visits.length }} из
+          {{ payload.history?.visits?.total ?? payload.visits.length }}
+        </h6>
         <div class="table-responsive">
           <table class="table table-sm align-middle">
             <thead>
@@ -158,7 +184,10 @@
       </div>
 
       <div class="col-lg-6">
-        <h6 class="mb-2">Платежи</h6>
+        <h6 class="mb-2">
+          Платежи — последние {{ payload.payments.length }} из
+          {{ payload.history?.payments?.total ?? payload.payments.length }}
+        </h6>
         <div class="table-responsive">
           <table class="table table-sm align-middle">
             <thead>
@@ -184,12 +213,15 @@
     </div>
 
     <template #footer>
-      <button class="btn btn-outline-primary" type="button" :disabled="loading || saving" @click="goToNewVisit">
+      <button class="btn btn-outline-secondary" type="button" :disabled="!loaded || saving" @click="goToFullCard">
+        Полная история
+      </button>
+      <button class="btn btn-outline-primary" type="button" :disabled="!canSave" @click="goToNewVisit">
         <i class="bi bi-journal-plus me-1" />
         Новый визит
       </button>
       <button class="btn btn-outline-secondary" type="button" :disabled="saving" @click="close">Закрыть</button>
-      <button class="btn btn-primary" type="button" :disabled="loading || saving" @click="saveClient">
+      <button class="btn btn-primary" type="button" :disabled="!canSave" @click="saveClient">
         <i class="bi bi-floppy me-1" />
         Сохранить
       </button>
@@ -208,6 +240,8 @@ import { pushFlash } from "../services/flash";
 import { enumLabel } from "../services/labels";
 import { phoneToTelHref } from "../services/phone";
 import { formatSalonDateTime } from "../services/salonTime";
+import { createStaleGuard } from "../services/staleGuard";
+import { exactClient, listOf, duplicatePhoneMessage } from "../utils/clientEditing";
 
 const props = defineProps({
   statuses: {
@@ -224,19 +258,38 @@ const loading = ref(false);
 const saving = ref(false);
 const selectedClientId = ref(null);
 let pendingVisitClientId = null;
+let pendingFullCardId = null;
+const guard = createStaleGuard(() => selectedClientId.value);
+const loadError = ref("");
+const saveError = ref("");
+const conflict = ref(false);
 
 const payload = reactive({
   client: null,
   visits: [],
   payments: [],
   packages: [],
+  history: null,
 });
 
 const form = reactive(getDefaultForm());
 const phoneLink = computed(() => phoneToTelHref(form.phone));
+const loaded = computed(
+  () => !!payload.client && Number(payload.client.id) === selectedClientId.value && !!form.revision
+);
+const canSave = computed(
+  () =>
+    loaded.value &&
+    !payload.client.is_archived &&
+    !loading.value &&
+    !saving.value &&
+    !conflict.value &&
+    !!modalRef.value?.visible
+);
 
 function getDefaultForm() {
   return {
+    revision: null,
     full_name: "",
     phone: "",
     birth_date: "",
@@ -258,12 +311,14 @@ function resetPayload() {
   payload.visits = [];
   payload.payments = [];
   payload.packages = [];
+  payload.history = null;
 }
 
 function mapClientToForm(client) {
   const contraindications = client?.contraindications || {};
 
   Object.assign(form, {
+    revision: client?.revision || null,
     full_name: client?.full_name || "",
     phone: client?.phone || "",
     birth_date: client?.birth_date || "",
@@ -288,33 +343,57 @@ function formatDateTime(value) {
   return new Date(value).toLocaleString("ru-RU");
 }
 
-// GET /clients/{id} returns visits, payments and packages as plain arrays (resource collections
-// nested in response()->json), not wrapped in "data".
-function listOf(value) {
-  return Array.isArray(value) ? value : value?.data || [];
-}
-
 async function loadClient(clientId) {
+  if (!clientId || selectedClientId.value !== clientId) {
+    return;
+  }
+  guard.next();
+  const current = guard.capture();
+  resetForm();
+  resetPayload();
+  loadError.value = "";
+  saveError.value = "";
+  conflict.value = false;
+  saving.value = false;
   loading.value = true;
   try {
-    const response = await api.get(`/clients/${clientId}`);
-    payload.client = response.client?.data || response.client || null;
+    const response = await api.get(`/clients/${clientId}`, {}, { silent: true });
+    if (!current() || !modalRef.value?.visible) {
+      return;
+    }
+    const client = exactClient(response, clientId);
+    if (!client) {
+      throw new Error("Wrong client response");
+    }
+    payload.client = client;
     payload.visits = listOf(response.visits);
     payload.payments = listOf(response.payments);
     payload.packages = listOf(response.packages);
-    mapClientToForm(payload.client);
+    payload.history = response.history_meta;
+    mapClientToForm(client);
+  } catch {
+    if (current()) {
+      loadError.value = "Не удалось загрузить актуальную карточку клиента.";
+      resetForm();
+      resetPayload();
+    }
   } finally {
-    loading.value = false;
+    if (current()) {
+      loading.value = false;
+    }
   }
 }
 
 function open(clientId) {
+  pendingVisitClientId = null;
+  pendingFullCardId = null;
   selectedClientId.value = clientId;
   modalRef.value?.open();
   loadClient(clientId);
 }
 
 function close() {
+  guard.next();
   modalRef.value?.close();
 }
 
@@ -325,30 +404,63 @@ function handleOpenEvent(eventPayload) {
     return;
   }
 
-  resetForm();
-  resetPayload();
   open(clientId);
 }
 
 async function saveClient() {
-  if (!selectedClientId.value || loading.value) {
+  if (!canSave.value) {
     return;
   }
 
+  const id = selectedClientId.value;
+  const current = guard.capture();
+  const draft = { ...form };
   saving.value = true;
+  saveError.value = "";
   try {
-    const response = await api.put(`/clients/${selectedClientId.value}`, form);
-    payload.client = response.data || response;
+    if (draft.phone !== payload.client.phone) {
+      const matches = await api.get("/clients/phone-matches", { phone: draft.phone, exclude_id: id }, { silent: true });
+      if (!current() || !modalRef.value?.visible) {
+        return;
+      }
+      const message = duplicatePhoneMessage(matches);
+      if (message && !window.confirm(message)) {
+        return;
+      }
+    }
+    if (!current() || !modalRef.value?.visible) {
+      return;
+    }
+    const response = await api.put(`/clients/${id}`, draft, { silent: true });
+    if (!current() || !modalRef.value?.visible) {
+      return;
+    }
+    const client = exactClient(response, id);
+    if (!client) {
+      conflict.value = true;
+      saveError.value = "Ответ не соответствует открытой карточке. Загрузите актуальные данные.";
+      return;
+    }
+    payload.client = client;
     pushFlash("Клиент обновлен");
     emit("updated");
     close();
+  } catch (error) {
+    if (current()) {
+      conflict.value = error.response?.status === 409 || error.response?.status === 404;
+      saveError.value = conflict.value
+        ? "Карточка изменилась или недоступна. Ваш черновик сохранён."
+        : error.response?.data?.message || "Не удалось проверить номер или сохранить карточку. Повторите попытку.";
+    }
   } finally {
-    saving.value = false;
+    if (current()) {
+      saving.value = false;
+    }
   }
 }
 
 function goToNewVisit() {
-  if (!selectedClientId.value) {
+  if (!canSave.value) {
     return;
   }
 
@@ -358,8 +470,20 @@ function goToNewVisit() {
   close();
 }
 
+function goToFullCard() {
+  if (!loaded.value || saving.value) {
+    return;
+  }
+  pendingFullCardId = selectedClientId.value;
+  close();
+}
+
 function handleModalClosed() {
+  guard.next();
   selectedClientId.value = null;
+  loading.value = false;
+  saving.value = false;
+  conflict.value = false;
   resetForm();
   resetPayload();
 
@@ -367,6 +491,10 @@ function handleModalClosed() {
     const clientId = pendingVisitClientId;
     pendingVisitClientId = null;
     router.push({ path: "/visits/new", query: { client_id: String(clientId) } });
+  } else if (pendingFullCardId !== null) {
+    const clientId = pendingFullCardId;
+    pendingFullCardId = null;
+    router.push(`/clients/${clientId}`);
   }
 }
 
@@ -375,6 +503,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  guard.next();
   eventBus.$off(events.SHOW_CLIENT_EDIT_MODAL, handleOpenEvent);
 });
 </script>

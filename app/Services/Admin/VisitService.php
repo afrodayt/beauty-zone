@@ -41,6 +41,8 @@ class VisitService
             $deviceId = $service->required_device_id ?? $data->deviceId;
             $master = $this->lockMaster($data->masterId);
             $devices = $this->lockDevices([$deviceId]);
+            $clients = $this->lockClients([$data->clientId]);
+            $this->ensureClientActive($clients->get($data->clientId));
             $this->ensureMasterEligible($master, $data->masterId, $service);
             $minutes = $service->bookingMinutes();
             $this->schedules->ensureAvailable($master, $data->startsAtUtc, $minutes);
@@ -54,7 +56,7 @@ class VisitService
             $visit = Visit::query()->create($this->attributes($data, $deviceId, $minutes));
 
             $this->syncPackageRedemption($visit, $data);
-            $this->syncClientLastVisit($visit);
+            $this->refreshClientLastVisit($visit->client_id);
 
             return $visit->fresh(self::LOADED_RELATIONS);
         }, self::TRANSACTION_ATTEMPTS);
@@ -69,12 +71,17 @@ class VisitService
      */
     public function update(Visit $visit, VisitData $data): Visit
     {
-        return DB::transaction(function () use ($visit, $data): Visit {
+        $expectedClientId = $visit->client_id;
+
+        return DB::transaction(function () use ($visit, $data, $expectedClientId): Visit {
             $service = $this->lockService($data->serviceId);
             $master = $this->lockMaster($data->masterId);
             $devices = $this->lockDevices([$visit->device_id, $data->deviceId, $service->required_device_id]);
+            $clients = $this->lockClients([$expectedClientId, $data->clientId]);
             // Locked after the resources, in the same order as everywhere, and read again: $visit may be stale.
             $visit = Visit::query()->lockForUpdate()->findOrFail($visit->id);
+            abort_if($visit->client_id !== $expectedClientId, 409, 'Клиент визита уже изменён. Откройте актуальный визит.');
+            $clientChanged = $visit->client_id !== $data->clientId;
 
             $serviceChanged = $visit->service_id !== $service->id;
             $deviceId = $this->deviceAfterUpdate($visit, $data, $service);
@@ -85,6 +92,10 @@ class VisitService
                 || $visit->device_id !== $deviceId
                 || ! $visit->starts_at->equalTo($data->startsAtUtc)
                 || ($data->visitStatus->occupiesTime() && ! $visit->visit_status->occupiesTime());
+
+            if ($clientChanged || $bookingChanged) {
+                $this->ensureClientActive($clients->get($data->clientId));
+            }
 
             if ($bookingChanged) {
                 $this->ensureServiceActive($service);
@@ -116,7 +127,9 @@ class VisitService
             $visit->fill($this->attributes($data, $deviceId, $minutes))->save();
 
             $this->syncPackageRedemption($visit, $data);
-            $this->syncClientLastVisit($visit);
+            foreach (array_unique([$expectedClientId, $visit->client_id]) as $clientId) {
+                $this->refreshClientLastVisit($clientId);
+            }
 
             return $visit->fresh(self::LOADED_RELATIONS);
         }, self::TRANSACTION_ATTEMPTS);
@@ -124,8 +137,11 @@ class VisitService
 
     public function delete(Visit $visit): void
     {
-        DB::transaction(function () use ($visit): void {
+        $expectedClientId = $visit->client_id;
+        DB::transaction(function () use ($visit, $expectedClientId): void {
+            $this->lockClients([$expectedClientId]);
             $visit = Visit::query()->lockForUpdate()->findOrFail($visit->id);
+            abort_if($visit->client_id !== $expectedClientId, 409, 'Клиент визита уже изменён. Откройте актуальный визит.');
             $this->revertRedemptionIfExists($visit);
             $visit->delete();
             $this->refreshClientLastVisit($visit->client_id);
@@ -192,7 +208,7 @@ class VisitService
 
     /**
      * Held until the transaction ends, so bookings that share a master or a device run one after another.
-     * The lock order is the same everywhere: service, master, devices by id, visit.
+     * The lock order is service, master, devices by id, clients by id, visit.
      *
      * @param  list<int|null>  $deviceIds
      * @return Collection<int, Device> by id, deleted ones included
@@ -394,24 +410,35 @@ class VisitService
         $redemption->delete();
     }
 
-    private function syncClientLastVisit(Visit $visit): void
+    /**
+     * All visit writers obtain the affected client row(s), ordered by id, before the visit row.
+     * Archive and profile writes share these client locks. A historical reassign locks both clients.
+     *
+     * @param  list<int>  $ids
+     * @return Collection<int, Client>
+     */
+    private function lockClients(array $ids): Collection
     {
-        if ($visit->visit_status === VisitStatus::ARRIVED) {
-            Client::query()->whereKey($visit->client_id)->update(['last_visit_at' => $visit->starts_at]);
-
-            return;
-        }
-
-        $this->refreshClientLastVisit($visit->client_id);
+        return Client::withTrashed()->whereKey(array_values(array_unique($ids)))
+            ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
     }
 
+    private function ensureClientActive(?Client $client): void
+    {
+        if ($client === null || $client->trashed()) {
+            throw ValidationException::withMessages(['client_id' => ['Клиент архивирован или недоступен. Выберите активного клиента.']]);
+        }
+    }
+
+    /** Caller holds the client lock. Use a locking read to see the latest committed visits, even in an older transaction snapshot. */
     private function refreshClientLastVisit(int $clientId): void
     {
-        $lastVisitAt = Visit::query()
+        $lastVisit = Visit::query()
             ->where('client_id', $clientId)
             ->where('visit_status', VisitStatus::ARRIVED->value)
-            ->max('starts_at');
+            ->orderByDesc('starts_at')->orderByDesc('id')
+            ->lockForUpdate()->first(['starts_at']);
 
-        Client::query()->whereKey($clientId)->update(['last_visit_at' => $lastVisitAt]);
+        Client::withTrashed()->whereKey($clientId)->update(['last_visit_at' => $lastVisit?->starts_at]);
     }
 }

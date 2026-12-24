@@ -29,7 +29,10 @@ Route::prefix('admin')->middleware(['web', 'auth'])->name('admin.')->group(funct
     Route::get('stats', [StatsController::class, 'index'])->name('stats.index');
     Route::get('finance', [FinanceController::class, 'index'])->name('finance.index');
 
-    Route::apiResource('clients', ClientController::class);
+    Route::get('clients/phone-matches', [ClientController::class, 'phoneMatches'])->name('clients.phone-matches');
+    Route::apiResource('clients', ClientController::class)->withTrashed(['show']);
+    Route::post('clients/{client}/restore', [ClientController::class, 'restore'])
+        ->withTrashed()->middleware('can:manage-client-archive')->name('clients.restore');
     Route::apiResource('services', ServiceController::class);
     Route::post('services/{service}/restore', [ServiceController::class, 'restore'])
         ->withTrashed()->name('services.restore');

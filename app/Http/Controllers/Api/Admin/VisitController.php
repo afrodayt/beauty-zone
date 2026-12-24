@@ -15,9 +15,7 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 class VisitController extends Controller
 {
-    public function __construct(private readonly VisitService $visitService)
-    {
-    }
+    public function __construct(private readonly VisitService $visitService) {}
 
     public function index(Request $request): AnonymousResourceCollection
     {
@@ -29,7 +27,7 @@ class VisitController extends Controller
             : null;
 
         $visits = Visit::query()
-            ->with(['client:id,full_name,phone', 'service:id,name,color,duration_minutes', 'device:id,name', 'master:id,name', 'clientPackage:id,name,remaining_procedures', 'packageRedemption'])
+            ->with(['client:id,full_name,phone,deleted_at', 'service:id,name,color,duration_minutes', 'device:id,name', 'master:id,name', 'clientPackage:id,name,remaining_procedures', 'packageRedemption'])
             ->when($request->filled('client_id'), static fn ($query): mixed => $query->where('client_id', (int) $request->integer('client_id')))
             ->when($request->filled('master_id'), static fn ($query): mixed => $query->where('master_id', (int) $request->integer('master_id')))
             ->when($request->filled('service_id'), static fn ($query): mixed => $query->where('service_id', (int) $request->integer('service_id')))
@@ -52,7 +50,7 @@ class VisitController extends Controller
 
     public function show(Visit $visit): VisitResource
     {
-        return new VisitResource($visit->load(['client:id,full_name,phone', 'service:id,name,color,duration_minutes', 'device:id,name', 'master:id,name', 'clientPackage:id,name,remaining_procedures', 'packageRedemption']));
+        return new VisitResource($visit->load(['client:id,full_name,phone,deleted_at', 'service:id,name,color,duration_minutes', 'device:id,name', 'master:id,name', 'clientPackage:id,name,remaining_procedures', 'packageRedemption']));
     }
 
     public function update(VisitUpdateRequest $request, Visit $visit): VisitResource

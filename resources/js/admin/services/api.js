@@ -44,8 +44,8 @@ export const api = {
   post(url, payload = {}, config = {}) {
     return client.post(url, payload, config).then((response) => response.data);
   },
-  put(url, payload = {}) {
-    return client.put(url, payload).then((response) => response.data);
+  put(url, payload = {}, config = {}) {
+    return client.put(url, payload, config).then((response) => response.data);
   },
   patch(url, payload = {}, config = {}) {
     return client.patch(url, payload, config).then((response) => response.data);

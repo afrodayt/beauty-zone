@@ -10,11 +10,11 @@
           <i class="bi bi-arrow-left me-1" />
           К списку
         </RouterLink>
-        <button class="btn btn-outline-primary" type="button" :disabled="loading || saving" @click="goToNewVisit">
+        <button class="btn btn-outline-primary" type="button" :disabled="!canSave" @click="goToNewVisit">
           <i class="bi bi-journal-plus me-1" />
           Новый визит
         </button>
-        <button class="btn btn-primary" type="button" :disabled="loading || saving" @click="saveClient">
+        <button class="btn btn-primary" type="button" :disabled="!canSave" @click="saveClient">
           <i class="bi bi-floppy me-1" />
           Сохранить
         </button>
@@ -26,71 +26,98 @@
       Загрузка данных клиента...
     </div>
 
-    <template v-else>
+    <div v-else-if="loadError" class="col-12">
+      <div class="alert alert-danger" role="alert">
+        {{ loadError }}
+        <button type="button" class="btn btn-sm btn-outline-danger ms-2" @click="loadClient">Повторить</button>
+      </div>
+    </div>
+    <template v-else-if="loaded">
+      <div v-if="payload.client.is_archived" class="col-12">
+        <div class="alert alert-secondary mb-0">
+          Клиент в архиве. История сохранена; изменения и новые визиты доступны после восстановления.
+        </div>
+      </div>
       <div class="col-lg-5">
         <h6 class="mb-3">Данные клиента</h6>
         <form class="row g-2" @submit.prevent="saveClient">
-          <div class="col-12">
-            <label class="form-label">ФИО</label>
-            <input v-model="form.full_name" type="text" class="form-control" required />
-          </div>
-          <div class="col-12">
-            <label class="form-label">Телефон</label>
-            <div class="input-group">
-              <input v-model="form.phone" type="text" class="form-control" required />
-              <a v-if="phoneLink" :href="phoneLink" class="btn btn-outline-success" title="Позвонить клиенту">
-                <i class="bi bi-telephone" />
-              </a>
+          <fieldset class="row g-2 m-0 p-0" :disabled="saving || payload.client.is_archived">
+            <div class="col-12">
+              <label class="form-label">ФИО</label>
+              <input v-model="form.full_name" type="text" class="form-control" required />
             </div>
-          </div>
-          <div class="col-md-6">
-            <label class="form-label">Дата рождения</label>
-            <input v-model="form.birth_date" type="date" class="form-control" />
-          </div>
-          <div class="col-md-6">
-            <label class="form-label">Статус</label>
-            <select v-model="form.status" class="form-select" required>
-              <option v-for="status in statuses" :key="status" :value="status">
-                {{ enumLabel(status) }}
-              </option>
-            </select>
-            <div class="mt-2">
-              <ClientStatusBadge :status="form.status" />
+            <div class="col-12">
+              <label class="form-label">Телефон</label>
+              <div class="input-group">
+                <input v-model="form.phone" type="text" class="form-control" required />
+                <a v-if="phoneLink" :href="phoneLink" class="btn btn-outline-success" title="Позвонить клиенту">
+                  <i class="bi bi-telephone" />
+                </a>
+              </div>
             </div>
-          </div>
-          <div class="col-12">
-            <label class="form-label">Заметки</label>
-            <textarea v-model="form.notes" class="form-control" rows="3" />
-          </div>
-          <div class="col-12">
-            <div class="form-check">
-              <input
-                id="show-contra-pregnancy"
-                v-model="form.contra_pregnancy"
-                class="form-check-input"
-                type="checkbox" />
-              <label class="form-check-label" for="show-contra-pregnancy">Беременность</label>
+            <div class="col-md-6">
+              <label class="form-label">Дата рождения</label>
+              <input v-model="form.birth_date" type="date" class="form-control" />
             </div>
-            <div class="form-check">
-              <input id="show-contra-allergy" v-model="form.contra_allergy" class="form-check-input" type="checkbox" />
-              <label class="form-check-label" for="show-contra-allergy">Аллергия</label>
+            <div class="col-md-6">
+              <label class="form-label">Статус</label>
+              <select v-model="form.status" class="form-select" required>
+                <option v-for="status in statuses" :key="status" :value="status">
+                  {{ enumLabel(status) }}
+                </option>
+              </select>
+              <div class="mt-2">
+                <ClientStatusBadge :status="form.status" />
+              </div>
             </div>
-            <div class="form-check">
-              <input
-                id="show-contra-skin-damage"
-                v-model="form.contra_skin_damage"
-                class="form-check-input"
-                type="checkbox" />
-              <label class="form-check-label" for="show-contra-skin-damage">Повреждение кожи</label>
+            <div class="col-12">
+              <label class="form-label">Заметки</label>
+              <textarea v-model="form.notes" class="form-control" rows="3" />
             </div>
-            <div class="form-check">
-              <input
-                id="show-contra-varicose"
-                v-model="form.contra_varicose"
-                class="form-check-input"
-                type="checkbox" />
-              <label class="form-check-label" for="show-contra-varicose">Варикоз</label>
+            <div class="col-12">
+              <div class="form-check">
+                <input
+                  id="show-contra-pregnancy"
+                  v-model="form.contra_pregnancy"
+                  class="form-check-input"
+                  type="checkbox" />
+                <label class="form-check-label" for="show-contra-pregnancy">Беременность</label>
+              </div>
+              <div class="form-check">
+                <input
+                  id="show-contra-allergy"
+                  v-model="form.contra_allergy"
+                  class="form-check-input"
+                  type="checkbox" />
+                <label class="form-check-label" for="show-contra-allergy">Аллергия</label>
+              </div>
+              <div class="form-check">
+                <input
+                  id="show-contra-skin-damage"
+                  v-model="form.contra_skin_damage"
+                  class="form-check-input"
+                  type="checkbox" />
+                <label class="form-check-label" for="show-contra-skin-damage">Повреждение кожи</label>
+              </div>
+              <div class="form-check">
+                <input
+                  id="show-contra-varicose"
+                  v-model="form.contra_varicose"
+                  class="form-check-input"
+                  type="checkbox" />
+                <label class="form-check-label" for="show-contra-varicose">Варикоз</label>
+              </div>
             </div>
+          </fieldset>
+          <div v-if="saveError" class="alert alert-danger mt-2 mb-0" role="alert">
+            {{ saveError }}
+            <button
+              v-if="conflict"
+              type="button"
+              class="btn btn-outline-danger btn-sm d-block mt-2"
+              @click="loadClient">
+              Загрузить актуальные данные (сбросить черновик)
+            </button>
           </div>
         </form>
       </div>
@@ -146,7 +173,7 @@
       </div>
 
       <div class="col-lg-6">
-        <h6 class="mb-2">Визиты</h6>
+        <h6 class="mb-2">Визиты ({{ payload.history?.visits?.total ?? payload.visits.length }})</h6>
         <div class="table-responsive">
           <table class="table table-sm align-middle">
             <thead>
@@ -176,10 +203,29 @@
             </tbody>
           </table>
         </div>
+        <div v-if="payload.history?.visits" class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <button
+            type="button"
+            class="btn btn-sm btn-outline-secondary"
+            :disabled="historyBusy.visits || payload.history.visits.current_page <= 1"
+            @click="loadHistory('visits', payload.history.visits.current_page - 1)">
+            Назад
+          </button>
+          <small class="text-secondary">
+            Страница {{ payload.history.visits.current_page }} / {{ payload.history.visits.last_page }} (30 на страницу)
+          </small>
+          <button
+            type="button"
+            class="btn btn-sm btn-outline-secondary"
+            :disabled="historyBusy.visits || payload.history.visits.current_page >= payload.history.visits.last_page"
+            @click="loadHistory('visits', payload.history.visits.current_page + 1)">
+            Вперёд
+          </button>
+        </div>
       </div>
 
       <div class="col-lg-6">
-        <h6 class="mb-2">Платежи</h6>
+        <h6 class="mb-2">Платежи ({{ payload.history?.payments?.total ?? payload.payments.length }})</h6>
         <div class="table-responsive">
           <table class="table table-sm align-middle">
             <thead>
@@ -201,13 +247,35 @@
             </tbody>
           </table>
         </div>
+        <div v-if="payload.history?.payments" class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <button
+            type="button"
+            class="btn btn-sm btn-outline-secondary"
+            :disabled="historyBusy.payments || payload.history.payments.current_page <= 1"
+            @click="loadHistory('payments', payload.history.payments.current_page - 1)">
+            Назад
+          </button>
+          <small class="text-secondary">
+            Страница {{ payload.history.payments.current_page }} / {{ payload.history.payments.last_page }} (30 на
+            страницу)
+          </small>
+          <button
+            type="button"
+            class="btn btn-sm btn-outline-secondary"
+            :disabled="
+              historyBusy.payments || payload.history.payments.current_page >= payload.history.payments.last_page
+            "
+            @click="loadHistory('payments', payload.history.payments.current_page + 1)">
+            Вперёд
+          </button>
+        </div>
       </div>
     </template>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import ClientStatusBadge from "../components/ClientStatusBadge.vue";
 import { api } from "../services/api";
@@ -215,6 +283,8 @@ import { pushFlash } from "../services/flash";
 import { enumLabel } from "../services/labels";
 import { phoneToTelHref } from "../services/phone";
 import { formatSalonDateTime } from "../services/salonTime";
+import { createStaleGuard } from "../services/staleGuard";
+import { exactClient, listOf, duplicatePhoneMessage } from "../utils/clientEditing";
 
 const route = useRoute();
 const router = useRouter();
@@ -228,15 +298,26 @@ const payload = reactive({
   visits: [],
   payments: [],
   packages: [],
+  history: null,
 });
 
 const form = reactive(getDefaultForm());
 
 const clientId = computed(() => Number(route.params.id));
+const guard = createStaleGuard(() => (route.name === "client-show" ? clientId.value : null));
+const loadError = ref("");
+const saveError = ref("");
+const conflict = ref(false);
+const historyBusy = reactive({ visits: false, payments: false });
+const loaded = computed(() => !!payload.client && Number(payload.client.id) === clientId.value && !!form.revision);
+const canSave = computed(
+  () => loaded.value && !payload.client.is_archived && !loading.value && !saving.value && !conflict.value
+);
 const phoneLink = computed(() => phoneToTelHref(form.phone));
 
 function getDefaultForm() {
   return {
+    revision: null,
     full_name: "",
     phone: "",
     birth_date: "",
@@ -253,6 +334,7 @@ function mapClientToForm(client) {
   const contraindications = client?.contraindications || {};
 
   Object.assign(form, {
+    revision: client?.revision || null,
     full_name: client?.full_name || "",
     phone: client?.phone || "",
     birth_date: client?.birth_date || "",
@@ -282,55 +364,144 @@ async function loadMeta() {
   statuses.value = response.enums?.client_statuses || statuses.value;
 }
 
-// GET /clients/{id} returns visits, payments and packages as plain arrays (resource collections
-// nested in response()->json), not wrapped in "data".
-function listOf(value) {
-  return Array.isArray(value) ? value : value?.data || [];
+function resetCard() {
+  payload.client = null;
+  payload.visits = [];
+  payload.payments = [];
+  payload.packages = [];
+  payload.history = null;
+  Object.assign(form, getDefaultForm());
+  historyBusy.visits = false;
+  historyBusy.payments = false;
 }
-
 async function loadClient() {
+  guard.next();
+  resetCard();
+  loadError.value = "";
+  saveError.value = "";
+  conflict.value = false;
+  saving.value = false;
+  loading.value = true;
   const id = clientId.value;
-
-  if (!Number.isInteger(id) || id <= 0) {
-    await router.replace("/clients");
+  const current = guard.capture();
+  if (!Number.isInteger(id) || id <= 0 || route.name !== "client-show") {
+    if (route.name === "client-show") {
+      loadError.value = "Неверный номер клиента.";
+    }
+    loading.value = false;
     return;
   }
 
-  loading.value = true;
   try {
-    const response = await api.get(`/clients/${id}`);
-    payload.client = response.client?.data || response.client || null;
+    const response = await api.get(`/clients/${id}`, {}, { silent: true });
+    if (!current()) {
+      return;
+    }
+    const client = exactClient(response, id);
+    if (!client) {
+      throw new Error("Wrong client response");
+    }
+    payload.client = client;
     payload.visits = listOf(response.visits);
     payload.payments = listOf(response.payments);
     payload.packages = listOf(response.packages);
-    mapClientToForm(payload.client);
+    payload.history = response.history_meta;
+    mapClientToForm(client);
+  } catch {
+    if (current()) {
+      resetCard();
+      loadError.value = "Не удалось загрузить актуальную карточку клиента.";
+    }
   } finally {
-    loading.value = false;
+    if (current()) {
+      loading.value = false;
+    }
+  }
+}
+
+async function loadHistory(kind, page) {
+  if (!loaded.value || historyBusy[kind]) {
+    return;
+  }
+  const id = clientId.value;
+  const current = guard.capture();
+  historyBusy[kind] = true;
+  try {
+    const response = await api.get(`/clients/${id}`, { [`${kind}_page`]: page }, { silent: true });
+    if (!current()) {
+      return;
+    }
+    if (!exactClient(response, id) || !response.history_meta?.[kind]) {
+      throw new Error("Wrong history response");
+    }
+    // Paging must not replace the ordinary edit draft or its optimistic revision.
+    payload[kind] = listOf(response[kind]);
+    payload.history[kind] = response.history_meta[kind];
+  } catch {
+    if (current()) {
+      pushFlash("Не удалось загрузить историю. Повторите попытку.", "danger");
+    }
+  } finally {
+    if (current()) {
+      historyBusy[kind] = false;
+    }
   }
 }
 
 async function saveClient() {
-  const id = clientId.value;
-
-  if (!Number.isInteger(id) || id <= 0 || loading.value) {
+  if (!canSave.value) {
     return;
   }
-
+  const id = clientId.value;
+  const current = guard.capture();
+  const draft = { ...form };
   saving.value = true;
+  saveError.value = "";
   try {
-    const response = await api.put(`/clients/${id}`, form);
-    payload.client = response.data || response;
+    if (draft.phone !== payload.client.phone) {
+      const matches = await api.get("/clients/phone-matches", { phone: draft.phone, exclude_id: id }, { silent: true });
+      if (!current()) {
+        return;
+      }
+      const message = duplicatePhoneMessage(matches);
+      if (message && !window.confirm(message)) {
+        return;
+      }
+    }
+    if (!current()) {
+      return;
+    }
+    const response = await api.put(`/clients/${id}`, draft, { silent: true });
+    if (!current()) {
+      return;
+    }
+    const client = exactClient(response, id);
+    if (!client) {
+      conflict.value = true;
+      saveError.value = "Ответ не соответствует открытой карточке. Загрузите актуальные данные.";
+      return;
+    }
+    payload.client = client;
+    mapClientToForm(client);
     pushFlash("Клиент обновлен");
-    await loadClient();
+  } catch (error) {
+    if (current()) {
+      conflict.value = error.response?.status === 409 || error.response?.status === 404;
+      saveError.value = conflict.value
+        ? "Карточка изменилась или недоступна. Ваш черновик сохранён."
+        : error.response?.data?.message || "Не удалось проверить номер или сохранить карточку. Повторите попытку.";
+    }
   } finally {
-    saving.value = false;
+    if (current()) {
+      saving.value = false;
+    }
   }
 }
 
 function goToNewVisit() {
   const id = clientId.value;
 
-  if (!Number.isInteger(id) || id <= 0) {
+  if (!canSave.value) {
     return;
   }
 
@@ -340,15 +511,9 @@ function goToNewVisit() {
   });
 }
 
-watch(
-  () => route.params.id,
-  () => {
-    loadClient();
-  }
-);
-
-onMounted(async () => {
-  await loadMeta();
-  await loadClient();
+watch(() => route.params.id, loadClient, { immediate: true, flush: "sync" });
+onMounted(() => {
+  loadMeta().catch(() => {});
 });
+onBeforeUnmount(() => guard.next());
 </script>

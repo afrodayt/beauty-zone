@@ -45,6 +45,16 @@ class Client extends Model
         ];
     }
 
+    /** Only editable profile fields, not the derived last visit/date or payment balance. */
+    public function profileRevision(): string
+    {
+        return hash('sha256', json_encode([
+            $this->id, $this->full_name, $this->phone, $this->birth_date?->toDateString(),
+            $this->status?->value, $this->notes, $this->contra_pregnancy, $this->contra_allergy,
+            $this->contra_skin_damage, $this->contra_varicose, $this->trashed(),
+        ], JSON_THROW_ON_ERROR));
+    }
+
     public function visits(): HasMany
     {
         return $this->hasMany(Visit::class);

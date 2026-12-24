@@ -28,6 +28,9 @@
         <label class="form-label">Заметки</label>
         <textarea v-model="form.notes" class="form-control" rows="3" />
       </div>
+      <div v-if="errorMessage" class="col-12">
+        <div class="alert alert-danger mb-0" role="alert">{{ errorMessage }}</div>
+      </div>
     </form>
     <template #footer>
       <button class="btn btn-outline-secondary" type="button" :disabled="loading" @click="close">Отмена</button>
@@ -45,6 +48,7 @@ import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
 import { enumLabel } from "../services/labels";
 import { eventBus, events } from "../services/eventBus";
+import { duplicatePhoneMessage } from "../utils/clientEditing";
 import BaseModal from "./BaseModal.vue";
 import ClientStatusBadge from "./ClientStatusBadge.vue";
 
@@ -58,6 +62,7 @@ defineProps({
 });
 
 const loading = ref(false);
+const errorMessage = ref("");
 const modalRef = ref(null);
 
 const form = reactive(getDefaultForm());
@@ -88,6 +93,7 @@ let opening = { context: null };
 function open(prefill = {}, context = null) {
   opening = { context };
   resetForm();
+  errorMessage.value = "";
   Object.assign(form, prefill);
   modalRef.value?.open();
 }
@@ -104,14 +110,30 @@ async function createClient() {
 
   const current = opening;
   loading.value = true;
+  errorMessage.value = "";
+  const draft = { ...form };
   try {
-    const response = await api.post("/clients", form);
+    const matches = await api.get("/clients/phone-matches", { phone: draft.phone }, { silent: true });
+    if (opening !== current || !modalRef.value?.visible) {
+      return;
+    }
+    const message = duplicatePhoneMessage(matches);
+    if (message && !window.confirm(message)) {
+      return;
+    }
+    if (opening !== current || !modalRef.value?.visible) {
+      return;
+    }
+    const response = await api.post("/clients", draft, { silent: true });
     const createdClient = response?.data || response;
-    pushFlash("Клиент создан");
-    emit("created", createdClient, current.context);
-    // A late answer must not close the modal opened again for something else.
     if (opening === current) {
+      pushFlash("Клиент создан");
+      emit("created", createdClient, current.context);
       close();
+    }
+  } catch (error) {
+    if (opening === current) {
+      errorMessage.value = error.response?.data?.message || "Не удалось проверить телефон или создать клиента.";
     }
   } finally {
     loading.value = false;
