@@ -12,10 +12,12 @@ use App\Http\Controllers\Api\Admin\PaymentController;
 use App\Http\Controllers\Api\Admin\ServiceController;
 use App\Http\Controllers\Api\Admin\SiteInquiryController;
 use App\Http\Controllers\Api\Admin\SitePriceController;
+use App\Http\Controllers\Api\Admin\SiteServiceContentController;
 use App\Http\Controllers\Api\Admin\StatsController;
 use App\Http\Controllers\Api\Admin\UserController;
 use App\Http\Controllers\Api\Admin\VisitController;
 use App\Http\Middleware\EnsureSitePricesTable;
+use App\Http\Middleware\EnsureSiteServiceContentsTable;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('admin')->middleware(['web', 'auth'])->name('admin.')->group(function (): void {
@@ -61,4 +63,12 @@ Route::prefix('admin')->middleware(['web', 'auth'])->name('admin.')->group(funct
         ->only(['index', 'store', 'update'])
         ->parameters(['site-prices' => 'sitePrice'])
         ->middleware(['can:manage-site-prices', EnsureSitePricesTable::class]);
+
+    // Public service texts; admins only. The services themselves are fixed by the catalog config.
+    Route::middleware(['can:manage-site-service-contents', EnsureSiteServiceContentsTable::class])->group(function (): void {
+        Route::get('site-service-contents', [SiteServiceContentController::class, 'index'])
+            ->name('site-service-contents.index');
+        Route::patch('site-service-contents/{serviceId}', [SiteServiceContentController::class, 'update'])
+            ->name('site-service-contents.update');
+    });
 });

@@ -1149,6 +1149,19 @@ html.bz-scroll-lock {
   color: var(--bz-on-dark-muted);
   font-size: 1.05rem;
   line-height: 1.55;
+  /* Line breaks inside a paragraph are kept as typed in the admin. */
+  white-space: pre-line;
+}
+
+.bz-service__text + .bz-service__text {
+  margin-top: 14px;
+}
+
+/* These texts come from the admin: a long word or link must not widen the page on a phone. */
+.bz-service__text,
+.bz-service-item__text,
+.bz-service .bz-page__lead {
+  overflow-wrap: anywhere;
 }
 
 /* --- Price list /cennik --- */

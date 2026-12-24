@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Enums\UserRole;
 use App\Models\SitePrice;
+use App\Models\SiteServiceContent;
 use App\Models\User;
 use App\Services\Site\ServiceCatalog;
 use App\Support\ConcurrencyErrorDetector;
@@ -26,7 +27,8 @@ class AppServiceProvider extends ServiceProvider
         // Not a singleton: every resolve reads the current price list, so an admin edit shows up
         // on the next page view and is checked by the next order form submit.
         $this->app->bind(ServiceCatalog::class, static function (): ServiceCatalog {
-            $config = config('site_catalog', []);
+            // Short texts saved in the admin replace the config ones; ids, slugs and names do not change.
+            $config = SiteServiceContent::overlay(config('site_catalog', []));
 
             // Before the site_prices migration (old schema) the whole price list comes from the config,
             // as before this table existed. Once the table exists it is the only source, even when empty.
@@ -53,5 +55,8 @@ class AppServiceProvider extends ServiceProvider
 
         // Public prices are what clients see and confirm in the order form: admins only.
         Gate::define('manage-site-prices', static fn (User $user): bool => $user->role === UserRole::ADMIN);
+
+        // Public service texts: admins only.
+        Gate::define('manage-site-service-contents', static fn (User $user): bool => $user->role === UserRole::ADMIN);
     }
 }

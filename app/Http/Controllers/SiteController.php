@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\Site\SiteInquiryRequest;
+use App\Models\SiteServiceContent;
 use App\Services\Site\ServiceCatalog;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
@@ -36,7 +37,11 @@ class SiteController extends Controller
         return view('site', [
             'title' => $service['name'].' | '.self::SITE_NAME,
             'description' => $service['summary'],
-            'pageData' => [...$this->pageData($catalog, 'service'), 'serviceId' => $service['id']],
+            'pageData' => [
+                ...$this->pageData($catalog, 'service'),
+                'serviceId' => $service['id'],
+                'serviceDescription' => SiteServiceContent::descriptionFor($service['id']),
+            ],
         ]);
     }
 

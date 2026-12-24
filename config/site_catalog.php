@@ -10,6 +10,9 @@
 | Read both only through App\Services\Site\ServiceCatalog, which validates them.
 |
 | - services: stable `id` (never shown, never changes), URL `slug`, Slovak copy.
+|   `summary` is the default short text; a text saved in the admin ("Услуги и
+|   цены" → "Описания", table site_service_contents) replaces it on the site.
+| - default_description: full text of a service page until one is saved there.
 | - categories: group services only; they have no pages of their own.
 |   One service may sit in several categories, but it stays one record
 |   with one URL.
@@ -112,6 +115,8 @@ return [
             'summary' => 'Permanentný make-up s postupom dohodnutým na konzultácii.',
         ],
     ],
+
+    'default_description' => 'Rozsah ošetrenia a odporúčaný postup dohodneme individuálne.',
 
     // Confirmed price list only. Item shape:
     // ['id' => 'laser-upper-lip', 'service_id' => 'laser-epilation', 'label' => 'Horná pera', 'price_cents' => 2500]
