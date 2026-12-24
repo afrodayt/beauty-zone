@@ -53,6 +53,7 @@ class AppServiceProvider extends ServiceProvider
         // Account management changes trust boundaries and exposes login identifiers. Admins only.
         Gate::define('manage-user-accounts', static fn (User $user): bool => $user->role === UserRole::ADMIN);
         Gate::define('manage-client-archive', static fn (User $user): bool => $user->role === UserRole::ADMIN);
+        Gate::define('manage-client-acquisition', static fn (User $user): bool => $user->role === UserRole::ADMIN);
 
         // Site inquiries hold client personal data: admins only, checked on the server.
         Gate::define('view-site-inquiries', static fn (User $user): bool => $user->role === UserRole::ADMIN);

@@ -27,6 +27,8 @@ class Client extends Model
         'contra_skin_damage',
         'contra_varicose',
         'last_visit_at',
+        'cohort',
+        'acquisition_source',
     ];
 
     /**
@@ -48,11 +50,12 @@ class Client extends Model
     /** Only editable profile fields, not the derived last visit/date or payment balance. */
     public function profileRevision(): string
     {
-        return hash('sha256', json_encode([
+        return hash_hmac('sha256', json_encode([
             $this->id, $this->full_name, $this->phone, $this->birth_date?->toDateString(),
             $this->status?->value, $this->notes, $this->contra_pregnancy, $this->contra_allergy,
             $this->contra_skin_damage, $this->contra_varicose, $this->trashed(),
-        ], JSON_THROW_ON_ERROR));
+            $this->cohort, $this->acquisition_source,
+        ], JSON_THROW_ON_ERROR), (string) config('app.key'));
     }
 
     public function visits(): HasMany

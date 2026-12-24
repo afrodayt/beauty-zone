@@ -30,6 +30,22 @@
                   <option value="1">Архив</option>
                 </select>
               </div>
+              <div v-if="isAdmin" class="col-md-4">
+                <label for="filter-cohort" class="form-label">Категория клиента</label>
+                <select id="filter-cohort" v-model="filters.cohort" class="form-select">
+                  <option value="">Все категории</option>
+                  <option value="unknown">Не определено</option>
+                  <option v-for="(label, value) in cohorts" :key="value" :value="value">{{ label }}</option>
+                </select>
+              </div>
+              <div v-if="isAdmin" class="col-md-4">
+                <label for="filter-source" class="form-label">Первоначальный источник</label>
+                <select id="filter-source" v-model="filters.acquisition_source" class="form-select">
+                  <option value="">Все источники</option>
+                  <option value="unknown">Не определено</option>
+                  <option v-for="(label, value) in acquisitionSources" :key="value" :value="value">{{ label }}</option>
+                </select>
+              </div>
               <div class="col-md-3 d-flex gap-2">
                 <button class="btn btn-primary" type="button" :disabled="loading" @click="loadClients(1)">
                   <i class="bi bi-search me-1" />
@@ -71,7 +87,13 @@
               <tbody>
                 <tr v-for="client in clients" :key="client.id">
                   <td>{{ client.id }}</td>
-                  <td>{{ client.full_name }}</td>
+                  <td>
+                    <div>{{ client.full_name }}</div>
+                    <small v-if="isAdmin" class="d-block text-secondary">
+                      {{ acquisitionLabel(cohorts, client.cohort) }} ·
+                      {{ acquisitionLabel(acquisitionSources, client.acquisition_source) }}
+                    </small>
+                  </td>
                   <td>
                     <a
                       v-if="phoneToTelHref(client.phone)"
@@ -161,6 +183,7 @@ import ClientDeleteModal from "../components/ClientDeleteModal.vue";
 import ClientEditModal from "../components/ClientEditModal.vue";
 import ClientStatusBadge from "../components/ClientStatusBadge.vue";
 import { api } from "../services/api";
+import { cohorts, acquisitionSources, acquisitionLabel } from "../utils/clientAcquisition";
 import { pushFlash } from "../services/flash";
 import { eventBus, events } from "../services/eventBus";
 import { enumLabel } from "../services/labels";
@@ -185,6 +208,8 @@ const filters = reactive({
   search: "",
   status: "",
   archive: "0",
+  cohort: "",
+  acquisition_source: "",
 });
 
 async function loadMeta() {
@@ -229,6 +254,8 @@ function resetFilters() {
   filters.search = "";
   filters.status = "";
   filters.archive = "0";
+  filters.cohort = "";
+  filters.acquisition_source = "";
   loadClients(1);
 }
 

@@ -3,7 +3,10 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\DTO\Admin\ClientData;
+use App\Enums\ClientAcquisitionSource;
+use App\Enums\ClientCohort;
 use App\Enums\ClientStatus;
+use App\Enums\InquiryStatus;
 use App\Enums\VisitStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ClientStoreRequest;
@@ -14,6 +17,7 @@ use App\Http\Resources\Admin\PaymentResource;
 use App\Http\Resources\Admin\VisitResource;
 use App\Models\Client;
 use App\Models\Service;
+use App\Models\SiteInquiry;
 use App\Models\Visit;
 use App\Services\Admin\ClientPhone;
 use App\Services\Admin\FinanceService;
@@ -23,6 +27,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\Rule;
 
 class ClientController extends Controller
 {
@@ -39,9 +44,24 @@ class ClientController extends Controller
             Gate::authorize('manage-client-archive');
         }
 
+        // A MASTER cannot even filter by business classifications.
+        if ($request->hasAny(['cohort', 'acquisition_source'])) {
+            Gate::authorize('manage-client-acquisition');
+        }
+        $filters = $request->validate([
+            'cohort' => ['sometimes', 'nullable', Rule::in([...ClientCohort::values(), 'unknown'])],
+            'acquisition_source' => ['sometimes', 'nullable', Rule::in([...ClientAcquisitionSource::values(), 'unknown'])],
+        ]);
+
         $clients = Client::query()
+            ->when(isset($filters['cohort']), static fn ($query) => $filters['cohort'] === 'unknown'
+                ? $query->whereNull('cohort') : $query->where('cohort', $filters['cohort']))
+            ->when(isset($filters['acquisition_source']), static fn ($query) => $filters['acquisition_source'] === 'unknown'
+                ? $query->whereNull('acquisition_source') : $query->where('acquisition_source', $filters['acquisition_source']))
             ->when($archive, static fn ($query) => $query->onlyTrashed())
             ->withMax(['visits as actual_last_visit_at' => self::arrivedVisits(...)], 'starts_at')
+            ->withMin(['visits as actual_first_visit_at' => self::arrivedVisits(...)], 'starts_at')
+            ->withCount(['visits as arrived_visits_count' => self::arrivedVisits(...)])
             ->when($search !== '', static function ($query) use ($search): void {
                 $query->where(function ($subQuery) use ($search): void {
                     $subQuery->where('full_name', 'like', "%{$search}%")
@@ -75,7 +95,7 @@ class ClientController extends Controller
             'status' => $request->input('status', ClientStatus::NEW->value),
         ]);
 
-        $client = Client::query()->create($this->mapClientData($data));
+        $client = Client::query()->create([...$this->mapClientData($data), ...$request->safe()->only(['cohort', 'acquisition_source'])]);
         $client->setAttribute('balance_eur', 0);
 
         return (new ClientResource($client))->additional(['meta' => [
@@ -101,12 +121,34 @@ class ClientController extends Controller
 
         $packages = $client->clientPackages()->with('template:id,name')->latest('created_at')->get();
 
+        $linked = [];
+        if (Gate::allows('manage-client-acquisition')) {
+            // No phone/name matching or automatic source attribution. The link follows the current visit client.
+            $inquiries = SiteInquiry::query()->where('status', InquiryStatus::BOOKED->value)
+                ->whereHas('visit', static fn ($query) => $query->where('client_id', $client->id))
+                ->with('visit:id,client_id,starts_at,visit_status,deleted_at')
+                ->latest('created_at')->orderByDesc('id')
+                ->paginate(self::HISTORY_PAGE_SIZE, ['id', 'visit_id', 'created_at'], 'inquiries_page', max(1, $request->integer('inquiries_page', 1)));
+            $linked = [
+                'linked_inquiries' => $inquiries->getCollection()->map(static fn (SiteInquiry $inquiry) => [
+                    'id' => $inquiry->id,
+                    'created_at' => $inquiry->created_at?->toIso8601String(),
+                    'visit_id' => $inquiry->visit_id,
+                    'visit_starts_at' => $inquiry->visit?->starts_at?->toIso8601String(),
+                    'visit_status' => $inquiry->visit?->visit_status?->value,
+                    'visit_deleted' => $inquiry->visit?->trashed() ?? true,
+                ])->values(),
+                'inquiries_meta' => $this->pageMeta($inquiries),
+            ];
+        }
+
         // Keep the existing arrays intact for the modal and other readers; metadata is separate.
         return response()->json([
             'client' => new ClientResource($client),
             'visits' => VisitResource::collection($visits->getCollection()),
             'payments' => PaymentResource::collection($payments->getCollection()),
             'packages' => ClientPackageResource::collection($packages),
+            ...$linked,
             'history_meta' => [
                 'visits' => $this->pageMeta($visits),
                 'payments' => $this->pageMeta($payments),
@@ -129,7 +171,7 @@ class ClientController extends Controller
                 ...$request->validated(),
                 'status' => $request->input('status', $current->status->value),
             ]);
-            $current->fill($this->mapClientData($data))->save();
+            $current->fill([...$this->mapClientData($data), ...$request->safe()->only(['cohort', 'acquisition_source'])])->save();
 
             return $this->addSummary($current->refresh());
         }, 3);
@@ -191,6 +233,8 @@ class ClientController extends Controller
     private function addSummary(Client $client): Client
     {
         $client->loadMax(['visits as actual_last_visit_at' => self::arrivedVisits(...)], 'starts_at');
+        $client->loadMin(['visits as actual_first_visit_at' => self::arrivedVisits(...)], 'starts_at');
+        $client->loadCount(['visits as arrived_visits_count' => self::arrivedVisits(...)]);
         $client->setAttribute('balance_eur', $this->financeService->clientBalance($client->id));
 
         return $client;

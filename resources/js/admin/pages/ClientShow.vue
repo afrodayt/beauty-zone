@@ -108,6 +108,13 @@
                 <label class="form-check-label" for="show-contra-varicose">Варикоз</label>
               </div>
             </div>
+            <ClientAcquisitionFields
+              v-if="isAdmin"
+              id-prefix="client-card"
+              :cohort="form.cohort"
+              @update:cohort="form.cohort = $event"
+              :source="form.acquisition_source"
+              @update:source="form.acquisition_source = $event" />
           </fieldset>
           <div v-if="saveError" class="alert alert-danger mt-2 mb-0" role="alert">
             {{ saveError }}
@@ -133,6 +140,14 @@
               <div class="col-md-6">
                 <div class="text-secondary">Последний визит</div>
                 <div class="fw-semibold">{{ formatSalonDateTime(payload.client?.last_visit_at) }}</div>
+              </div>
+              <div class="col-md-6">
+                <div class="text-secondary">Первый состоявшийся визит</div>
+                <div class="fw-semibold">{{ formatSalonDateTime(payload.client?.first_visit_at) }}</div>
+              </div>
+              <div class="col-md-6">
+                <div class="text-secondary">Состоявшихся визитов</div>
+                <div class="fw-semibold">{{ payload.client?.arrived_visits_count ?? 0 }}</div>
               </div>
               <div class="col-md-6">
                 <div class="text-secondary">Создан</div>
@@ -170,6 +185,15 @@
             </tbody>
           </table>
         </div>
+      </div>
+
+      <div v-if="isAdmin" class="col-12">
+        <ClientLinkedInquiries
+          :items="payload.inquiries"
+          :meta="payload.inquiriesMeta"
+          paginated
+          :busy="historyBusy.inquiries"
+          @page="loadHistory('inquiries', $event)" />
       </div>
 
       <div class="col-lg-6">
@@ -275,6 +299,9 @@
 </template>
 
 <script setup>
+import ClientLinkedInquiries from "../components/ClientLinkedInquiries.vue";
+import ClientAcquisitionFields from "../components/ClientAcquisitionFields.vue";
+import { acquisitionDraft } from "../utils/clientAcquisition";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import ClientStatusBadge from "../components/ClientStatusBadge.vue";
@@ -299,8 +326,11 @@ const payload = reactive({
   payments: [],
   packages: [],
   history: null,
+  inquiries: [],
+  inquiriesMeta: null,
 });
 
+const isAdmin = window.__ADMIN_USER__?.role === "ADMIN";
 const form = reactive(getDefaultForm());
 
 const clientId = computed(() => Number(route.params.id));
@@ -308,7 +338,7 @@ const guard = createStaleGuard(() => (route.name === "client-show" ? clientId.va
 const loadError = ref("");
 const saveError = ref("");
 const conflict = ref(false);
-const historyBusy = reactive({ visits: false, payments: false });
+const historyBusy = reactive({ visits: false, payments: false, inquiries: false });
 const loaded = computed(() => !!payload.client && Number(payload.client.id) === clientId.value && !!form.revision);
 const canSave = computed(
   () => loaded.value && !payload.client.is_archived && !loading.value && !saving.value && !conflict.value
@@ -318,6 +348,7 @@ const phoneLink = computed(() => phoneToTelHref(form.phone));
 function getDefaultForm() {
   return {
     revision: null,
+    ...acquisitionDraft(isAdmin),
     full_name: "",
     phone: "",
     birth_date: "",
@@ -335,6 +366,7 @@ function mapClientToForm(client) {
 
   Object.assign(form, {
     revision: client?.revision || null,
+    ...acquisitionDraft(isAdmin, client),
     full_name: client?.full_name || "",
     phone: client?.phone || "",
     birth_date: client?.birth_date || "",
@@ -370,9 +402,12 @@ function resetCard() {
   payload.payments = [];
   payload.packages = [];
   payload.history = null;
+  payload.inquiries = [];
+  payload.inquiriesMeta = null;
   Object.assign(form, getDefaultForm());
   historyBusy.visits = false;
   historyBusy.payments = false;
+  historyBusy.inquiries = false;
 }
 async function loadClient() {
   guard.next();
@@ -406,6 +441,8 @@ async function loadClient() {
     payload.payments = listOf(response.payments);
     payload.packages = listOf(response.packages);
     payload.history = response.history_meta;
+    payload.inquiries = listOf(response.linked_inquiries);
+    payload.inquiriesMeta = response.inquiries_meta || null;
     mapClientToForm(client);
   } catch {
     if (current()) {
@@ -429,6 +466,14 @@ async function loadHistory(kind, page) {
   try {
     const response = await api.get(`/clients/${id}`, { [`${kind}_page`]: page }, { silent: true });
     if (!current()) {
+      return;
+    }
+    if (kind === "inquiries") {
+      if (!exactClient(response, id) || !response.inquiries_meta) {
+        throw new Error("Wrong inquiry history response");
+      }
+      payload.inquiries = listOf(response.linked_inquiries);
+      payload.inquiriesMeta = response.inquiries_meta;
       return;
     }
     if (!exactClient(response, id) || !response.history_meta?.[kind]) {

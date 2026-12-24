@@ -83,6 +83,13 @@
                 <label class="form-check-label" for="contra_varicose">Варикоз</label>
               </div>
             </div>
+            <ClientAcquisitionFields
+              v-if="isAdmin"
+              id-prefix="client-modal"
+              :cohort="form.cohort"
+              @update:cohort="form.cohort = $event"
+              :source="form.acquisition_source"
+              @update:source="form.acquisition_source = $event" />
           </fieldset>
           <div v-if="saveError" class="alert alert-danger mt-2 mb-0" role="alert">
             {{ saveError }}
@@ -108,6 +115,14 @@
               <div class="col-md-6">
                 <div class="text-secondary">Последний визит</div>
                 <div class="fw-semibold">{{ formatSalonDateTime(payload.client?.last_visit_at) }}</div>
+              </div>
+              <div class="col-md-6">
+                <div class="text-secondary">Первый состоявшийся визит</div>
+                <div class="fw-semibold">{{ formatSalonDateTime(payload.client?.first_visit_at) }}</div>
+              </div>
+              <div class="col-md-6">
+                <div class="text-secondary">Состоявшихся визитов</div>
+                <div class="fw-semibold">{{ payload.client?.arrived_visits_count ?? 0 }}</div>
               </div>
               <div class="col-md-6">
                 <div class="text-secondary">Создан</div>
@@ -145,6 +160,10 @@
             </tbody>
           </table>
         </div>
+      </div>
+
+      <div v-if="isAdmin" class="col-12">
+        <ClientLinkedInquiries :items="payload.inquiries" :meta="payload.inquiriesMeta" />
       </div>
 
       <div class="col-lg-6">
@@ -230,6 +249,9 @@
 </template>
 
 <script setup>
+import ClientLinkedInquiries from "./ClientLinkedInquiries.vue";
+import ClientAcquisitionFields from "./ClientAcquisitionFields.vue";
+import { acquisitionDraft } from "../utils/clientAcquisition";
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import BaseModal from "./BaseModal.vue";
@@ -270,8 +292,11 @@ const payload = reactive({
   payments: [],
   packages: [],
   history: null,
+  inquiries: [],
+  inquiriesMeta: null,
 });
 
+const isAdmin = window.__ADMIN_USER__?.role === "ADMIN";
 const form = reactive(getDefaultForm());
 const phoneLink = computed(() => phoneToTelHref(form.phone));
 const loaded = computed(
@@ -290,6 +315,7 @@ const canSave = computed(
 function getDefaultForm() {
   return {
     revision: null,
+    ...acquisitionDraft(isAdmin),
     full_name: "",
     phone: "",
     birth_date: "",
@@ -312,6 +338,8 @@ function resetPayload() {
   payload.payments = [];
   payload.packages = [];
   payload.history = null;
+  payload.inquiries = [];
+  payload.inquiriesMeta = null;
 }
 
 function mapClientToForm(client) {
@@ -319,6 +347,7 @@ function mapClientToForm(client) {
 
   Object.assign(form, {
     revision: client?.revision || null,
+    ...acquisitionDraft(isAdmin, client),
     full_name: client?.full_name || "",
     phone: client?.phone || "",
     birth_date: client?.birth_date || "",
@@ -370,6 +399,8 @@ async function loadClient(clientId) {
     payload.payments = listOf(response.payments);
     payload.packages = listOf(response.packages);
     payload.history = response.history_meta;
+    payload.inquiries = listOf(response.linked_inquiries);
+    payload.inquiriesMeta = response.inquiries_meta || null;
     mapClientToForm(client);
   } catch {
     if (current()) {

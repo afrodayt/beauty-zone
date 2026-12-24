@@ -28,6 +28,13 @@
         <label class="form-label">Заметки</label>
         <textarea v-model="form.notes" class="form-control" rows="3" />
       </div>
+      <ClientAcquisitionFields
+        v-if="isAdmin"
+        id-prefix="client-create"
+        :cohort="form.cohort"
+        @update:cohort="form.cohort = $event"
+        :source="form.acquisition_source"
+        @update:source="form.acquisition_source = $event" />
       <div v-if="errorMessage" class="col-12">
         <div class="alert alert-danger mb-0" role="alert">{{ errorMessage }}</div>
       </div>
@@ -43,6 +50,8 @@
 </template>
 
 <script setup>
+import ClientAcquisitionFields from "./ClientAcquisitionFields.vue";
+import { acquisitionDraft } from "../utils/clientAcquisition";
 import { onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
@@ -65,10 +74,12 @@ const loading = ref(false);
 const errorMessage = ref("");
 const modalRef = ref(null);
 
+const isAdmin = window.__ADMIN_USER__?.role === "ADMIN";
 const form = reactive(getDefaultForm());
 
 function getDefaultForm() {
   return {
+    ...acquisitionDraft(isAdmin),
     full_name: "",
     phone: "",
     birth_date: "",
