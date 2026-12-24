@@ -15,6 +15,7 @@ use App\Http\Controllers\Api\Admin\ShopReservationController;
 use App\Http\Controllers\Api\Admin\SiteInquiryController;
 use App\Http\Controllers\Api\Admin\SitePriceController;
 use App\Http\Controllers\Api\Admin\SitePromotionController;
+use App\Http\Controllers\Api\Admin\SiteSeoTextController;
 use App\Http\Controllers\Api\Admin\SiteServiceContentController;
 use App\Http\Controllers\Api\Admin\StatsController;
 use App\Http\Controllers\Api\Admin\UserController;
@@ -22,6 +23,7 @@ use App\Http\Controllers\Api\Admin\VisitController;
 use App\Http\Middleware\EnsureShopTables;
 use App\Http\Middleware\EnsureSitePricesTable;
 use App\Http\Middleware\EnsureSitePromotionsTable;
+use App\Http\Middleware\EnsureSiteSeoTextsTable;
 use App\Http\Middleware\EnsureSiteServiceContentsTable;
 use Illuminate\Support\Facades\Route;
 
@@ -100,6 +102,12 @@ Route::prefix('admin')->middleware(['web', 'auth'])->name('admin.')->group(funct
             ->name('site-service-contents.index');
         Route::patch('site-service-contents/{serviceId}', [SiteServiceContentController::class, 'update'])
             ->name('site-service-contents.update');
+    });
+
+    // Titles and descriptions of the public pages for search engines; admins only.
+    Route::middleware(['can:manage-site-seo', EnsureSiteSeoTextsTable::class])->group(function (): void {
+        Route::get('site-seo-texts', [SiteSeoTextController::class, 'index'])->name('site-seo-texts.index');
+        Route::patch('site-seo-texts/{page}', [SiteSeoTextController::class, 'update'])->name('site-seo-texts.update');
     });
 
     // Cosmetics ("Товары", "Резервы"); admins only. Products are hidden, never deleted.

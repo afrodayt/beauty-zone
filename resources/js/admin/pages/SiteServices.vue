@@ -5,6 +5,7 @@
       <RouterLink class="nav-link" exact-active-class="active" :to="{ name: 'site-service-contents' }">
         Описания
       </RouterLink>
+      <RouterLink class="nav-link" exact-active-class="active" :to="{ name: 'site-seo-texts' }">SEO</RouterLink>
     </nav>
     <RouterView />
   </div>

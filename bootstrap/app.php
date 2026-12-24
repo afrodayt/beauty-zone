@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\SetRobotsHeader;
 use Illuminate\Contracts\Database\ConcurrencyErrorDetector;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -17,6 +18,9 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         // Railway terminates TLS on proxy level, so Laravel must trust forwarded HTTPS headers.
         $middleware->trustProxies(at: '*');
+
+        // Outermost, so that error pages and redirects get the header too.
+        $middleware->prepend(SetRobotsHeader::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // A deadlock or a stale snapshot that outlived the retries: the request lost a race, it is not a fault.

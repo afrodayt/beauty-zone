@@ -13,6 +13,7 @@ import SiteInquiries from "./pages/SiteInquiries.vue";
 import OperationalServices from "./pages/OperationalServices.vue";
 import SitePrices from "./pages/SitePrices.vue";
 import SitePromotions from "./pages/SitePromotions.vue";
+import SiteSeoTexts from "./pages/SiteSeoTexts.vue";
 import SiteServiceContents from "./pages/SiteServiceContents.vue";
 import SiteServices from "./pages/SiteServices.vue";
 import ShopProducts from "./pages/ShopProducts.vue";
@@ -55,6 +56,7 @@ export function createRouter() {
             children: [
               { path: "", name: "site-prices", component: SitePrices },
               { path: "descriptions", name: "site-service-contents", component: SiteServiceContents },
+              { path: "seo", name: "site-seo-texts", component: SiteSeoTexts },
             ],
           },
           {

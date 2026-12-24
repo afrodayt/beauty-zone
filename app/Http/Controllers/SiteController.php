@@ -4,27 +4,28 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\Site\SiteInquiryRequest;
 use App\Models\SiteServiceContent;
+use App\Services\Site\SeoPages;
 use App\Services\Site\ServiceCatalog;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
 
 class SiteController extends Controller
 {
-    private const SITE_NAME = 'Beauty Zone Poprad';
-
     // The catalog is injected per action, not in the constructor: Laravel keeps a controller instance
     // on its route, and the price list must be read fresh for every request.
 
     public function home(ServiceCatalog $catalog): View
     {
-        return view('welcome', ['pageData' => [...$this->pageData($catalog, 'home'), 'prices' => $catalog->priceList(), 'inquiry' => $this->inquiryData()]]);
+        return view('welcome', [
+            'seo' => (new SeoPages($catalog))->head('home'),
+            'pageData' => [...$this->pageData($catalog, 'home'), 'prices' => $catalog->priceList(), 'inquiry' => $this->inquiryData()],
+        ]);
     }
 
     public function services(ServiceCatalog $catalog): View
     {
         return view('site', [
-            'title' => 'Služby | '.self::SITE_NAME,
-            'description' => 'Služby Beauty Zone v Poprade: epilácia, ošetrenia tváre a tela, obočie a permanentný make-up.',
+            'seo' => (new SeoPages($catalog))->head('services'),
             'pageData' => $this->pageData($catalog, 'services'),
         ]);
     }
@@ -35,8 +36,7 @@ class SiteController extends Controller
         abort_if($service === null, 404);
 
         return view('site', [
-            'title' => $service['name'].' | '.self::SITE_NAME,
-            'description' => $service['summary'],
+            'seo' => (new SeoPages($catalog))->head(SeoPages::serviceKey($service['id'])),
             'pageData' => [
                 ...$this->pageData($catalog, 'service'),
                 'serviceId' => $service['id'],
@@ -50,8 +50,7 @@ class SiteController extends Controller
     public function pricing(ServiceCatalog $catalog): View
     {
         return view('site', [
-            'title' => 'Cenník | '.self::SITE_NAME,
-            'description' => 'Cenník služieb Beauty Zone v Poprade.',
+            'seo' => (new SeoPages($catalog))->head('pricing'),
             'pageData' => [...$this->pageData($catalog, 'pricing'), 'prices' => $catalog->priceList()],
         ]);
     }
@@ -71,8 +70,7 @@ class SiteController extends Controller
             : null;
 
         return view('site', [
-            'title' => 'Objednať sa | '.self::SITE_NAME,
-            'description' => 'Nechajte nám kontakt a termín v Beauty Zone v Poprade dohodneme telefonicky.',
+            'seo' => (new SeoPages($catalog))->head('inquiry'),
             'pageData' => [
                 ...$this->pageData($catalog, 'inquiry'),
                 'prices' => $catalog->priceList(),

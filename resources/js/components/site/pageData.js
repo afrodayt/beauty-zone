@@ -18,6 +18,7 @@ export const servicesUrl = "/sluzby";
 export const pricingUrl = "/cennik";
 
 // Public contact details shown in the footer, confirmed by the client on 2026-12-21.
+// The structured data for search engines repeats them: change config/seo.php too.
 // Floor, opening hours, messengers, social networks and e-mail are not confirmed: do not add them.
 export const contact = {
   name: "Beauty Zone",

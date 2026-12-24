@@ -70,6 +70,9 @@ class AppServiceProvider extends ServiceProvider
         // Public service texts: admins only.
         Gate::define('manage-site-service-contents', static fn (User $user): bool => $user->role === UserRole::ADMIN);
 
+        // Page titles and descriptions for search engines: admins only.
+        Gate::define('manage-site-seo', static fn (User $user): bool => $user->role === UserRole::ADMIN);
+
         // Cosmetics: pickup requests with their own limit; products and reservations (client data) are for admins only.
         RateLimiter::for('shop-reservation', static fn (Request $request): Limit => Limit::perMinute(10)->by((string) $request->ip()));
         Gate::define('manage-shop', static fn (User $user): bool => $user->role === UserRole::ADMIN);

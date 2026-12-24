@@ -7,6 +7,7 @@ use App\Models\ShopProduct;
 use App\Services\Shop\ProductChangedException;
 use App\Services\Shop\ReservationConflictException;
 use App\Services\Shop\ReservationRequests;
+use App\Services\Site\SeoPages;
 use App\Services\Site\ServiceCatalog;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
@@ -25,8 +26,7 @@ class ShopController extends Controller
         $products = ShopProduct::query()->where('is_published', true)->orderBy('title')->orderBy('id')->get();
 
         return view('site', [
-            'title' => 'Kozmetika | Beauty Zone Poprad',
-            'description' => 'Kozmetika v salóne Beauty Zone v Poprade s nezáväznou rezerváciou na osobný odber. Nákup a platba iba v salóne.',
+            'seo' => (new SeoPages($catalog))->head('shop'),
             'pageData' => [
                 'page' => 'shop',
                 'catalog' => $catalog->publicCatalog(),

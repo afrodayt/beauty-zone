@@ -15,8 +15,7 @@ class EnsureShopTables
 {
     public function handle(Request $request, Closure $next): Response
     {
-        // The last table created; it refers to the others.
-        if (! Schema::hasTable('shop_stock_adjustments')) {
+        if (! self::tablesExist()) {
             abort_unless($request->is('api/admin/*'), 503);
 
             return response()->json([
@@ -26,5 +25,11 @@ class EnsureShopTables
         }
 
         return $next($request);
+    }
+
+    public static function tablesExist(): bool
+    {
+        // The last table created; it refers to the others.
+        return Schema::hasTable('shop_stock_adjustments');
     }
 }
