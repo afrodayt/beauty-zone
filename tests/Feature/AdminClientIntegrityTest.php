@@ -156,11 +156,17 @@ class AdminClientIntegrityTest extends TestCase
         $this->deleteJson($url)->assertForbidden();
         $this->getJson('/api/admin/clients?archive=1')->assertForbidden();
         $this->actingAs($this->admin);
+        $pastId = $this->postJson('/api/admin/visits', $this->visit($this->a, '2020-01-15T10:00:00Z', 'ARRIVED'))->assertOk()->json('data.id');
+        $oldDraft = $this->profile($this->a);
         $this->deleteJson($url)->assertOk();
-        $this->actingAs($master);
         $this->getJson($url)->assertOk()->assertJsonPath('client.is_archived', true);
+        $this->actingAs($master);
+        $this->getJson('/api/admin/visits/'.$pastId)->assertOk()
+            ->assertJsonStructure(['data' => ['client' => ['id', 'full_name', 'phone', 'is_archived']]])
+            ->assertJsonMissingPath('data.client.notes')->assertJsonMissingPath('data.client.birth_date')->assertJsonMissingPath('data.client.contraindications');
+        $this->getJson($url)->assertNotFound();
         $this->postJson($url.'/restore')->assertForbidden();
-        $this->putJson($url, $this->profile($this->a))->assertNotFound();
+        $this->putJson($url, $oldDraft)->assertNotFound();
     }
 
     public function test_history_has_independent_pages_and_client_list_clamps_page_size(): void

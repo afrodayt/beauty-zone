@@ -85,6 +85,8 @@ class ClientController extends Controller
 
     public function show(Request $request, Client $client): JsonResponse
     {
+        // Archived cards include medical/contact notes; historical visit references do not grant full access.
+        abort_if($client->trashed() && Gate::denies('manage-client-archive'), 404);
         $this->addSummary($client);
 
         $visits = $client->visits()

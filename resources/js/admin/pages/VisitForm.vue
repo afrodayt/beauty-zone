@@ -588,6 +588,11 @@ async function submitVisit() {
   }
 
   pushFlash(editing ? "Визит обновлен" : "Визит создан");
+  if (selectedClient.value?.is_archived) {
+    // Historical visits remain editable; a master must not be sent to a hidden archived client card.
+    await router.push(window.__ADMIN_USER__?.role === "ADMIN" ? `/clients/${form.client_id}` : "/calendar");
+    return;
+  }
   await router.push({
     path: "/clients",
     query: {
