@@ -9,7 +9,8 @@ use Symfony\Component\HttpFoundation\Response;
 
 /**
  * "X-Robots-Tag: noindex" on every answer of the application, except the public pages listed here
- * once indexing is allowed (SiteIndexing). A new route is closed until it is added.
+ * once indexing is allowed (SiteIndexing). A new route is closed until it is added; an address that such
+ * a route does not find (e.g. an unknown service) is closed too.
  */
 class SetRobotsHeader
 {
@@ -24,7 +25,7 @@ class SetRobotsHeader
     {
         $response = $next($request);
 
-        if (! $request->routeIs(...self::PUBLIC_ROUTES) || ! $this->indexing->isAllowed()) {
+        if (! $request->routeIs(...self::PUBLIC_ROUTES) || $response->isNotFound() || ! $this->indexing->isAllowed()) {
             $response->headers->set('X-Robots-Tag', SiteIndexing::NOINDEX);
         }
 

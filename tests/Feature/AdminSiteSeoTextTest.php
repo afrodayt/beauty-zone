@@ -82,6 +82,17 @@ class AdminSiteSeoTextTest extends TestCase
         $this->get('/')->assertSee('<title>Beauty Zone Poprad | Estetická starostlivosť o tvár a telo</title>', false);
     }
 
+    public function test_a_zero_is_a_text_not_an_empty_field(): void
+    {
+        $this->save('home', ['title' => '0', 'description' => ' 0 '])->assertOk()
+            ->assertJsonPath('data.title', '0')
+            ->assertJsonPath('data.description', '0');
+
+        $saved = collect($this->asAdmin()->getJson(self::URL)->json('pages'))->firstWhere('id', 'home');
+        $this->assertSame(['0', '0'], [$saved['title'], $saved['description']]);
+        $this->get('/')->assertSee('<title>0</title>', false)->assertSee('<meta name="description" content="0">', false);
+    }
+
     public function test_an_outdated_save_is_refused_and_returns_the_current_text(): void
     {
         $this->save('home', ['title' => 'Prvý'])->assertOk();

@@ -7,11 +7,15 @@
 |
 | The site may be indexed only when all three are true (App\Services\Site\SiteIndexing):
 | APP_ENV=production, SEO_INDEXING_ENABLED=true and a valid SEO_CANONICAL_ORIGIN.
+| APP_ENV must be set explicitly: Laravel's own default ("production" when it is missing) does not count.
 | Otherwise every page is "noindex", robots.txt disallows everything and there is no sitemap.
 |
 */
 
 return [
+
+    // No default on purpose. Read here, not at runtime, so that it is kept by config:cache.
+    'explicit_production' => env('APP_ENV') === 'production',
 
     'indexing_enabled' => env('SEO_INDEXING_ENABLED', false),
 

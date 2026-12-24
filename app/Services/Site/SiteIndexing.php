@@ -56,7 +56,8 @@ final class SiteIndexing
     public function blockedBy(): ?string
     {
         return match (true) {
-            ! app()->environment('production') => 'environment',
+            // A missing APP_ENV also reports "production", so it must have been set explicitly (config/seo.php).
+            ! app()->environment('production') || config('seo.explicit_production') !== true => 'environment',
             ! filter_var(config('seo.indexing_enabled'), FILTER_VALIDATE_BOOLEAN) => 'disabled',
             $this->origin() === null => 'origin',
             default => null,

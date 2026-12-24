@@ -224,6 +224,14 @@ class SeoPublicTest extends TestCase
         }
     }
 
+    public function test_an_unknown_service_is_closed_on_an_open_site(): void
+    {
+        $this->openToSearchEngines();
+
+        $this->get('/sluzby/neexistuje')->assertNotFound()->assertHeader('X-Robots-Tag', 'noindex, nofollow');
+        $this->get('/sluzby/hifu-lifting')->assertOk()->assertHeaderMissing('X-Robots-Tag');
+    }
+
     public function test_the_admin_and_service_endpoints_stay_closed_on_an_open_site(): void
     {
         $this->openToSearchEngines();
@@ -282,7 +290,7 @@ class SeoPublicTest extends TestCase
     private function configure(string $environment, mixed $enabled, mixed $origin): void
     {
         $this->app['env'] = $environment;
-        config(['seo.indexing_enabled' => $enabled, 'seo.canonical_origin' => $origin]);
+        config(['seo.explicit_production' => $environment === 'production', 'seo.indexing_enabled' => $enabled, 'seo.canonical_origin' => $origin]);
     }
 
     /**

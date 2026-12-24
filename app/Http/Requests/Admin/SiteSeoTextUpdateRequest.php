@@ -58,8 +58,12 @@ class SiteSeoTextUpdateRequest extends FormRequest
             // text counts as empty. The same rules are in seoTextDraft.js.
             $value = preg_replace(['/\p{Cf}+/u', '/[\s\p{Z}\p{Cc}]+/u'], ['', ' '], $value);
 
-            // Not valid UTF-8: refused by the "string" rule.
-            $data[$field] = $value === null ? false : (trim($value) ?: null);
+            $data[$field] = match (true) {
+                // Not valid UTF-8: refused by the "string" rule.
+                $value === null => false,
+                trim($value) === '' => null,
+                default => trim($value),
+            };
         }
 
         $this->merge($data);
