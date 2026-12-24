@@ -23,6 +23,13 @@
       </div>
     </div>
 
+    <div v-if="loaded && appliedPeriod" class="col-12 small fw-semibold">
+      Период данных: {{ appliedPeriod.from }} — {{ appliedPeriod.to }}
+    </div>
+    <div class="col-12 small text-secondary">
+      Показатели по всему салону, по фактически внесённым оплатам и расходам. Это не расчёт прибыли или долей. Суммы
+      отражают записи журнала, включая записи с методом «Пакет».
+    </div>
     <div class="col-md-3" v-for="card in cards" :key="card.label">
       <div class="card shadow-sm h-100">
         <div class="card-body">
@@ -37,39 +44,57 @@
         <div class="card-header fw-semibold">Добавить платеж</div>
         <div class="card-body">
           <form class="row g-2" @submit.prevent="createPayment">
+            <fieldset class="row g-2 m-0 p-0" :disabled="paymentIntent.saving || paymentIntent.unknown">
+              <div class="col-12">
+                <label class="form-label">Клиент</label>
+                <select v-model.number="paymentForm.client_id" class="form-select" required>
+                  <option value="">Выберите клиента</option>
+                  <option v-for="client in meta.clients" :key="client.id" :value="client.id">
+                    {{ client.full_name }} · {{ client.phone }}
+                  </option>
+                </select>
+              </div>
+              <div class="col-6">
+                <label class="form-label">Сумма, EUR</label>
+                <input
+                  v-model.number="paymentForm.amount"
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  class="form-control"
+                  required />
+              </div>
+              <div class="col-6">
+                <label class="form-label">Метод</label>
+                <select v-model="paymentForm.payment_method" class="form-select" required>
+                  <option v-for="method in meta.enums.payment_methods" :key="method" :value="method">
+                    {{ enumLabel(method) }}
+                  </option>
+                </select>
+              </div>
+              <div class="col-12">
+                <label class="form-label">Дата оплаты (время салона)</label>
+                <input v-model="paymentForm.paid_at" type="datetime-local" class="form-control" required />
+              </div>
+              <div class="col-12">
+                <label class="form-label">Заметка</label>
+                <textarea v-model="paymentForm.note" class="form-control" rows="2" />
+              </div>
+            </fieldset>
             <div class="col-12">
-              <label class="form-label">Клиент</label>
-              <select v-model.number="paymentForm.client_id" class="form-select" required>
-                <option value="">Выберите клиента</option>
-                <option v-for="client in meta.clients" :key="client.id" :value="client.id">
-                  {{ client.full_name }}
-                </option>
-              </select>
-            </div>
-            <div class="col-6">
-              <label class="form-label">Сумма, EUR</label>
-              <input
-                v-model.number="paymentForm.amount"
-                type="number"
-                min="0.01"
-                step="0.01"
-                class="form-control"
-                required />
-            </div>
-            <div class="col-6">
-              <label class="form-label">Метод</label>
-              <select v-model="paymentForm.payment_method" class="form-select" required>
-                <option v-for="method in meta.enums.payment_methods" :key="method" :value="method">
-                  {{ enumLabel(method) }}
-                </option>
-              </select>
-            </div>
-            <div class="col-12">
-              <label class="form-label">Дата оплаты</label>
-              <input v-model="paymentForm.paid_at" type="datetime-local" class="form-control" required />
-            </div>
-            <div class="col-12">
-              <button class="btn btn-success" type="submit">Сохранить платеж</button>
+              <button class="btn btn-success" type="submit" :disabled="paymentIntent.saving">
+                {{ paymentIntent.unknown ? "Повторить тот же платёж" : "Сохранить платеж" }}
+              </button>
+              <p v-if="paymentIntent.unknown" class="small text-warning mt-2">
+                Сохранение не подтверждено. Повтор безопасен и не добавит дубликат.
+              </p>
+              <button
+                v-if="paymentIntent.unknown"
+                class="btn btn-sm btn-outline-secondary"
+                type="button"
+                @click="acknowledgeIntent(paymentIntent)">
+                Проверено вручную
+              </button>
             </div>
           </form>
         </div>
@@ -79,30 +104,48 @@
         <div class="card-header fw-semibold">Добавить расход</div>
         <div class="card-body">
           <form class="row g-2" @submit.prevent="createExpense">
-            <div class="col-6">
-              <label class="form-label">Тип</label>
-              <select v-model="expenseForm.type" class="form-select" required>
-                <option v-for="type in meta.enums.expense_types" :key="type" :value="type">
-                  {{ enumLabel(type) }}
-                </option>
-              </select>
-            </div>
-            <div class="col-6">
-              <label class="form-label">Сумма, EUR</label>
-              <input
-                v-model.number="expenseForm.amount"
-                type="number"
-                min="0.01"
-                step="0.01"
-                class="form-control"
-                required />
-            </div>
+            <fieldset class="row g-2 m-0 p-0" :disabled="expenseIntent.saving || expenseIntent.unknown">
+              <div class="col-6">
+                <label class="form-label">Тип</label>
+                <select v-model="expenseForm.type" class="form-select" required>
+                  <option v-for="type in meta.enums.expense_types" :key="type" :value="type">
+                    {{ enumLabel(type) }}
+                  </option>
+                </select>
+              </div>
+              <div class="col-6">
+                <label class="form-label">Сумма, EUR</label>
+                <input
+                  v-model.number="expenseForm.amount"
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  class="form-control"
+                  required />
+              </div>
+              <div class="col-12">
+                <label class="form-label">Дата</label>
+                <input v-model="expenseForm.date" type="date" class="form-control" required />
+              </div>
+              <div class="col-12">
+                <label class="form-label">Заметка</label>
+                <textarea v-model="expenseForm.note" class="form-control" rows="2" />
+              </div>
+            </fieldset>
             <div class="col-12">
-              <label class="form-label">Дата</label>
-              <input v-model="expenseForm.date" type="date" class="form-control" required />
-            </div>
-            <div class="col-12">
-              <button class="btn btn-success" type="submit">Сохранить расход</button>
+              <button class="btn btn-success" type="submit" :disabled="expenseIntent.saving">
+                {{ expenseIntent.unknown ? "Повторить тот же расход" : "Сохранить расход" }}
+              </button>
+              <p v-if="expenseIntent.unknown" class="small text-warning mt-2">
+                Сохранение не подтверждено. Повтор безопасен и не добавит дубликат.
+              </p>
+              <button
+                v-if="expenseIntent.unknown"
+                class="btn btn-sm btn-outline-secondary"
+                type="button"
+                @click="acknowledgeIntent(expenseIntent)">
+                Проверено вручную
+              </button>
             </div>
           </form>
         </div>
@@ -111,7 +154,7 @@
 
     <div class="col-lg-7">
       <div class="card shadow-sm mb-4">
-        <div class="card-header fw-semibold">Платежи</div>
+        <div class="card-header fw-semibold">Платежи — показано {{ payments.length }} из {{ paymentTotal }}</div>
         <div class="table-responsive">
           <table class="table mb-0">
             <thead>
@@ -120,17 +163,21 @@
                 <th>Оплачен</th>
                 <th>Метод</th>
                 <th>Сумма</th>
+                <th>Заметка</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="item in payments" :key="item.id">
                 <td>{{ item.client?.full_name || item.client_id }}</td>
-                <td>{{ formatDateTime(item.paid_at) }}</td>
+                <td>{{ formatSalonDateTime(item.paid_at) }}</td>
                 <td>{{ enumLabel(item.payment_method) }}</td>
                 <td>{{ formatMoney(item.amount) }}</td>
+                <td>{{ item.note || "-" }}</td>
               </tr>
               <tr v-if="!payments.length">
-                <td colspan="4" class="text-center text-secondary py-3">Нет платежей</td>
+                <td colspan="5" class="text-center text-secondary py-3">
+                  {{ loaded ? "Нет платежей" : "Данные не загружены" }}
+                </td>
               </tr>
             </tbody>
           </table>
@@ -138,7 +185,7 @@
       </div>
 
       <div class="card shadow-sm">
-        <div class="card-header fw-semibold">Расходы</div>
+        <div class="card-header fw-semibold">Расходы — показано {{ expenses.length }} из {{ expenseTotal }}</div>
         <div class="table-responsive">
           <table class="table mb-0">
             <thead>
@@ -157,7 +204,9 @@
                 <td>{{ item.note || "-" }}</td>
               </tr>
               <tr v-if="!expenses.length">
-                <td colspan="4" class="text-center text-secondary py-3">Нет расходов</td>
+                <td colspan="4" class="text-center text-secondary py-3">
+                  {{ loaded ? "Нет расходов" : "Данные не загружены" }}
+                </td>
               </tr>
             </tbody>
           </table>
@@ -168,12 +217,15 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, onBeforeUnmount, reactive, ref } from "vue";
+import { onBeforeRouteLeave } from "vue-router";
+import { ledgerIntent, saveLedgerIntent } from "../services/ledgerIntent";
+import { salonToday, salonInputToUtcIso, formatSalonDateTime } from "../services/salonTime";
 import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
 import { enumLabel } from "../services/labels";
 
-const today = new Date().toISOString().slice(0, 10);
+const today = salonToday();
 const firstDay = `${today.slice(0, 8)}01`;
 
 const filters = reactive({
@@ -188,6 +240,13 @@ const summary = reactive({
   average_check: 0,
 });
 
+const loaded = ref(false);
+const appliedPeriod = ref(null);
+const paymentIntent = reactive(ledgerIntent());
+const expenseIntent = reactive(ledgerIntent());
+const paymentTotal = ref(0);
+const expenseTotal = ref(0);
+let requestNumber = 0;
 const payments = ref([]);
 const expenses = ref([]);
 
@@ -216,21 +275,14 @@ const expenseForm = reactive({
 });
 
 const cards = computed(() => [
-  { label: "Выручка", value: `${formatMoney(summary.revenue)} EUR` },
-  { label: "Расходы", value: `${formatMoney(summary.expenses)} EUR` },
-  { label: "Прибыль", value: `${formatMoney(summary.profit)} EUR` },
-  { label: "Средний чек", value: `${formatMoney(summary.average_check)} EUR` },
+  { label: "Получено оплат", value: !loaded.value ? "—" : `${formatMoney(summary.revenue)} EUR` },
+  { label: "Расходы", value: !loaded.value ? "—" : `${formatMoney(summary.expenses)} EUR` },
+  { label: "Разница оплат и расходов", value: !loaded.value ? "—" : `${formatMoney(summary.profit)} EUR` },
+  { label: "Средняя оплата", value: !loaded.value ? "—" : `${formatMoney(summary.average_check)} EUR` },
 ]);
 
 function formatMoney(value) {
   return Number(value || 0).toFixed(2);
-}
-
-function formatDateTime(value) {
-  if (!value) {
-    return "-";
-  }
-  return new Date(value).toLocaleString("ru-RU");
 }
 
 async function loadMeta() {
@@ -239,29 +291,94 @@ async function loadMeta() {
   meta.enums = payload.enums || meta.enums;
 }
 
+function listOf(value) {
+  return Array.isArray(value) ? value : value?.data || [];
+}
+
 async function loadFinance() {
-  const payload = await api.get("/finance", filters);
-  Object.assign(summary, payload.summary || {});
-  payments.value = payload.payments?.data || [];
-  expenses.value = payload.expenses?.data || [];
+  const request = ++requestNumber;
+  const period = { ...filters };
+  loaded.value = false;
+  payments.value = [];
+  expenses.value = [];
+  paymentTotal.value = 0;
+  expenseTotal.value = 0;
+  try {
+    const payload = await api.get("/finance", period);
+    if (request !== requestNumber) {
+      return;
+    }
+    Object.assign(summary, payload.summary);
+    payments.value = listOf(payload.payments);
+    expenses.value = listOf(payload.expenses);
+    paymentTotal.value = payload.payments_total;
+    expenseTotal.value = payload.expenses_total;
+    appliedPeriod.value = payload.period;
+    loaded.value = true;
+  } catch {
+    // The global API handler shows the error; don't present stale numbers as current results.
+  }
 }
 
 async function createPayment() {
-  await api.post("/payments", {
-    ...paymentForm,
-    paid_at: new Date(paymentForm.paid_at).toISOString(),
-  });
-  pushFlash("Платеж сохранен");
-  await loadFinance();
+  const paid_at = salonInputToUtcIso(paymentForm.paid_at);
+  if (!paid_at) {
+    pushFlash("Укажите допустимое время салона.", "danger");
+    return;
+  }
+  const outcome = await saveLedgerIntent(paymentIntent, { ...paymentForm, paid_at }, (body) =>
+    api.post("/payments", body)
+  );
+  if (outcome === "saved") {
+    Object.assign(paymentForm, { client_id: "", visit_id: null, amount: 0, note: "", paid_at: "" });
+    pushFlash("Платеж сохранен");
+    await loadFinance();
+  }
 }
 
 async function createExpense() {
-  await api.post("/expenses", expenseForm);
-  pushFlash("Расход сохранен");
-  await loadFinance();
+  const outcome = await saveLedgerIntent(expenseIntent, { ...expenseForm }, (body) => api.post("/expenses", body));
+  if (outcome === "saved") {
+    Object.assign(expenseForm, { amount: 0, note: "" });
+    pushFlash("Расход сохранен");
+    await loadFinance();
+  }
 }
 
+function acknowledgeIntent(state) {
+  if (
+    state.saving ||
+    !window.confirm(
+      "Проверьте журнал и убедитесь, что исход операции известен. Закрыть это предупреждение без новой записи?"
+    )
+  ) {
+    return;
+  }
+  state.pending = null;
+  state.unknown = false;
+  if (state === paymentIntent) {
+    Object.assign(paymentForm, { client_id: "", visit_id: null, amount: 0, note: "", paid_at: "" });
+  } else {
+    Object.assign(expenseForm, { amount: 0, note: "" });
+  }
+}
+
+const unresolved = () => paymentIntent.saving || paymentIntent.unknown || expenseIntent.saving || expenseIntent.unknown;
+onBeforeRouteLeave(
+  () =>
+    !unresolved() ||
+    window.confirm("Сохранение ещё не подтверждено. Сначала проверьте журнал или повторите ту же операцию. Уйти?")
+);
+function beforeUnload(event) {
+  if (unresolved()) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+}
+onBeforeUnmount(() => window.removeEventListener("beforeunload", beforeUnload));
+
 onMounted(async () => {
+  window.addEventListener("beforeunload", beforeUnload);
   await loadMeta();
   await loadFinance();
 });

@@ -6,6 +6,7 @@ use App\DTO\Admin\VisitData;
 use App\Enums\UserRole;
 use App\Models\Client;
 use App\Models\Device;
+use App\Models\Payment;
 use App\Models\Service;
 use App\Models\User;
 use App\Models\Visit;
@@ -13,6 +14,7 @@ use App\Services\Admin\VisitService;
 use Illuminate\Database\DeadlockException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Symfony\Component\Process\Process;
@@ -186,6 +188,73 @@ class VisitRaceTest extends TestCase
         app(VisitService::class)->create($data);
     }
 
+    public function test_payment_wins_against_concurrent_visit_client_reassignment(): void
+    {
+        $visit = $this->postJson('/api/admin/visits', $this->workerVisit)->assertOk()->json('data.id');
+        $payment = $this->payment($visit);
+        $other = Client::query()->create(['full_name' => 'Other', 'phone' => uniqid()]);
+        $this->startWorker('payment', $payment);
+        $this->putJson('/api/admin/visits/'.$visit, [...$this->workerVisit, 'client_id' => $other->id])
+            ->assertUnprocessable()->assertJsonValidationErrors('client_id');
+        $this->assertWorkerCommitted('PAID');
+        $this->assertDatabaseHas('payments', ['client_id' => $payment['client_id'], 'visit_id' => $visit]);
+        $this->assertDatabaseHas('visits', ['id' => $visit, 'client_id' => $payment['client_id']]);
+    }
+
+    public function test_visit_reassignment_wins_against_concurrent_stale_payment(): void
+    {
+        $visit = $this->postJson('/api/admin/visits', $this->workerVisit)->assertOk()->json('data.id');
+        $payment = $this->payment($visit);
+        $other = Client::query()->create(['full_name' => 'Other', 'phone' => uniqid()]);
+        $this->startWorker('reassign', ['visit_id' => $visit, ...$this->workerVisit, 'client_id' => $other->id]);
+        $this->postJson('/api/admin/payments', $payment)->assertUnprocessable()->assertJsonValidationErrors('visit_id');
+        $this->assertWorkerCommitted('REASSIGNED');
+        $this->assertDatabaseCount('payments', 0);
+        $this->assertDatabaseHas('visits', ['id' => $visit, 'client_id' => $other->id]);
+    }
+
+    public function test_two_connections_retrying_same_payment_commit_only_one_entry(): void
+    {
+        $visit = $this->postJson('/api/admin/visits', $this->workerVisit)->assertOk()->json('data.id');
+        $payment = $this->payment($visit);
+        $this->startWorker('payment', $payment);
+        $id = $this->postJson('/api/admin/payments', $payment)->assertSuccessful()->json('data.id');
+        $this->assertWorkerCommitted('PAID');
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertSame((int) $id, Payment::query()->sole()->id);
+    }
+
+    public function test_two_connections_retrying_same_expense_commit_only_one_entry(): void
+    {
+        $expense = ['idempotency_key' => (string) Str::uuid(), 'type' => 'OTHER', 'amount' => 10, 'date' => '2027-01-15'];
+        $this->startWorker('expense', $expense);
+        $this->postJson('/api/admin/expenses', $expense)->assertSuccessful();
+        $this->assertWorkerCommitted('EXPENSE');
+        $this->assertDatabaseCount('expenses', 1);
+    }
+
+    private function payment(int $visit): array
+    {
+        return [
+            'idempotency_key' => (string) Str::uuid(),
+            'client_id' => $this->workerVisit['client_id'],
+            'visit_id' => $visit,
+            'amount' => 10,
+            'payment_method' => 'CASH',
+            'paid_at' => self::STARTS_AT,
+        ];
+    }
+
+    private function assertWorkerCommitted(string $operation): void
+    {
+        $this->worker->wait();
+        $this->assertSame(
+            $operation."\nWAITED\nCOMMITTED\n",
+            str_replace("\r", '', $this->worker->getOutput()),
+            $this->worker->getErrorOutput()
+        );
+    }
+
     private function hasSnapshotIsolation(): bool
     {
         $variable = DB::selectOne("show variables like 'innodb_snapshot_isolation'");
@@ -215,7 +284,7 @@ class VisitRaceTest extends TestCase
     /**
      * Returns when the worker holds the resource lock for a booking or schedule update.
      */
-    private function startWorker(string $operation = 'book'): void
+    private function startWorker(string $operation = 'book', ?array $payload = null): void
     {
         $connectionId = DB::selectOne('select connection_id() as id')->id;
         $ini = php_ini_loaded_file();
@@ -225,7 +294,7 @@ class VisitRaceTest extends TestCase
             ...($ini === false ? [] : ['-c', $ini]),
             base_path('tests/Support/race-worker.php'),
             (string) $connectionId,
-            base64_encode(json_encode($this->workerVisit, JSON_THROW_ON_ERROR)),
+            base64_encode(json_encode($payload ?? $this->workerVisit, JSON_THROW_ON_ERROR)),
             $this->workerReadyPath,
             $operation,
         ], base_path(), timeout: 60);
