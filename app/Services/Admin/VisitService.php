@@ -28,6 +28,8 @@ class VisitService
 
     private const LOADED_RELATIONS = ['client', 'service', 'device', 'master', 'clientPackage', 'packageRedemption'];
 
+    public function __construct(private readonly MasterScheduleService $schedules) {}
+
     /**
      * A new visit takes the duration and the required device from its service and keeps them from then on.
      */
@@ -41,6 +43,7 @@ class VisitService
             $devices = $this->lockDevices([$deviceId]);
             $this->ensureMasterEligible($master, $data->masterId, $service);
             $minutes = $service->bookingMinutes();
+            $this->schedules->ensureAvailable($master, $data->startsAtUtc, $minutes);
 
             $this->ensureDeviceNotDeleted($devices, $deviceId);
 
@@ -86,6 +89,7 @@ class VisitService
             if ($bookingChanged) {
                 $this->ensureServiceActive($service);
                 $this->ensureMasterEligible($master, $data->masterId, $service);
+                $this->schedules->ensureAvailable($master, $data->startsAtUtc, $minutes);
             }
 
             $mustBeFree = $data->visitStatus->occupiesTime() && $bookingChanged;
@@ -168,7 +172,7 @@ class VisitService
     private function lockMaster(?int $masterId): ?User
     {
         return $masterId === null ? null : User::query()->whereKey($masterId)->lockForUpdate()
-            ->first(['id', 'is_bookable', 'all_services', 'qualified_service_ids']);
+            ->first(['id', 'is_bookable', 'all_services', 'qualified_service_ids', 'weekly_schedule', 'schedule_exceptions']);
     }
 
     private function ensureMasterEligible(?User $master, ?int $masterId, Service $service): void

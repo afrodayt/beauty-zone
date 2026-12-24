@@ -76,7 +76,7 @@
             <div class="col-md-2">
               <label class="form-label">Начало</label>
               <input v-model="quickForm.starts_at" type="datetime-local" class="form-control" required />
-              <div class="form-text">Время салона (Братислава)</div>
+              <div class="form-text">Братислава. График мастера проверяется при сохранении.</div>
             </div>
             <div class="col-md-1">
               <label class="form-label">Цена</label>

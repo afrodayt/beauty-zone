@@ -142,6 +142,16 @@
       </div>
     </div>
 
+    <div v-if="scheduleUser" class="col-12">
+      <MasterScheduleEditor
+        :key="scheduleUser.id"
+        :user="scheduleUser"
+        @close="closeSchedule"
+        @dirty="scheduleDirty = $event"
+        @busy="scheduleBusy = $event"
+        @updated="updateUserRow" />
+    </div>
+
     <div class="col-lg-4">
       <div class="card shadow-sm h-100">
         <div class="card-header fw-semibold">Новый пользователь</div>
@@ -217,15 +227,30 @@
                   <div class="small text-secondary">
                     {{ user.all_services ? "Все услуги" : "Выбранные: " + user.service_ids.length }}
                   </div>
+                  <div class="small text-secondary">
+                    {{ user.weekly_schedule === null ? "График: без ограничений" : "График: по дням" }}
+                    <span v-if="user.schedule_exceptions.length">
+                      · исключений: {{ user.schedule_exceptions.length }}
+                    </span>
+                  </div>
                 </td>
                 <td>
-                  <button
-                    class="btn btn-outline-primary btn-sm"
-                    type="button"
-                    :disabled="bookingBusy || optionsLoading"
-                    @click="openBooking(user)">
-                    Настроить мастера
-                  </button>
+                  <div class="d-flex flex-wrap gap-1">
+                    <button
+                      class="btn btn-outline-primary btn-sm"
+                      type="button"
+                      :disabled="bookingBusy || optionsLoading || scheduleBusy"
+                      @click="openBooking(user)">
+                      Настроить мастера
+                    </button>
+                    <button
+                      class="btn btn-outline-secondary btn-sm"
+                      type="button"
+                      :disabled="bookingBusy || optionsLoading || scheduleBusy"
+                      @click="openSchedule(user)">
+                      График
+                    </button>
+                  </div>
                 </td>
                 <td>{{ formatDateTime(user.created_at) }}</td>
               </tr>
@@ -259,6 +284,7 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from "vue";
+import MasterScheduleEditor from "../components/MasterScheduleEditor.vue";
 import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
 import { enumLabel } from "../services/labels";
@@ -286,6 +312,9 @@ const form = reactive({
   password: "",
 });
 
+const scheduleUser = ref(null);
+const scheduleDirty = ref(false);
+const scheduleBusy = ref(false);
 const bookingUser = ref(null);
 const settings = reactive({});
 const originalSettings = ref("");
@@ -332,10 +361,43 @@ function applyBooking(user) {
 function mayDiscardBooking() {
   return !dirtySettings.value || window.confirm("Сбросить несохранённые настройки мастера?");
 }
-async function openBooking(user) {
-  if (bookingBusy.value || optionsLoading.value || !mayDiscardBooking()) {
+function mayDiscardSchedule() {
+  return !scheduleDirty.value || window.confirm("Сбросить несохранённый рабочий график?");
+}
+function clearSchedule() {
+  scheduleUser.value = null;
+  scheduleDirty.value = false;
+  scheduleBusy.value = false;
+}
+function closeSchedule() {
+  if (!scheduleBusy.value && mayDiscardSchedule()) {
+    clearSchedule();
+  }
+}
+function openSchedule(user) {
+  if (bookingBusy.value || optionsLoading.value || scheduleBusy.value || scheduleUser.value?.id === user.id) {
     return;
   }
+  if (!mayDiscardBooking() || !mayDiscardSchedule()) {
+    return;
+  }
+  bookingUser.value = null;
+  bookingConflict.value = null;
+  bookingError.value = "";
+  clearSchedule();
+  scheduleUser.value = user;
+}
+async function openBooking(user) {
+  if (
+    bookingBusy.value ||
+    optionsLoading.value ||
+    scheduleBusy.value ||
+    !mayDiscardBooking() ||
+    !mayDiscardSchedule()
+  ) {
+    return;
+  }
+  clearSchedule();
   applyBooking(user);
   await loadServiceOptions();
 }

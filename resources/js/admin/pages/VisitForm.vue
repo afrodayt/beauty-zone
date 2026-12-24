@@ -131,6 +131,7 @@
             <div class="col-md-6">
               <label class="form-label">Начало (время салона, Братислава)</label>
               <input v-model="form.starts_at" type="datetime-local" class="form-control" required />
+              <div class="form-text">При записи и переносе проверяются график и исключения назначенного мастера.</div>
             </div>
             <div class="col-md-3">
               <label class="form-label">Цена, EUR</label>

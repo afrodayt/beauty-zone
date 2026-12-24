@@ -4,10 +4,12 @@ namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\MasterBookingUpdateRequest;
+use App\Http\Requests\Admin\MasterScheduleUpdateRequest;
 use App\Http\Requests\Admin\UserStoreRequest;
 use App\Http\Resources\Admin\UserResource;
 use App\Models\User;
 use App\Services\Admin\MasterBookingService;
+use App\Services\Admin\MasterScheduleService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -23,7 +25,7 @@ class UserController extends Controller
         $role = $request->string('role')->toString();
 
         $users = User::query()
-            ->select(['id', 'name', 'email', 'role', 'is_bookable', 'all_services', 'qualified_service_ids', 'booking_version', 'created_at', 'updated_at'])
+            ->select(['id', 'name', 'email', 'role', 'is_bookable', 'all_services', 'qualified_service_ids', 'booking_version', 'weekly_schedule', 'schedule_exceptions', 'schedule_version', 'created_at', 'updated_at'])
             ->when($search !== '', static function ($query) use ($search): void {
                 $query->where(function ($subQuery) use ($search): void {
                     $subQuery
@@ -44,6 +46,22 @@ class UserController extends Controller
         $user = User::query()->create($request->validated());
 
         return new UserResource($user);
+    }
+
+    public function updateSchedule(MasterScheduleUpdateRequest $request, User $user, MasterScheduleService $schedules): UserResource|JsonResponse
+    {
+        $result = $schedules->update(
+            $user,
+            $request->validated('weekly_schedule'),
+            $request->validated('exceptions'),
+            (int) $request->validated('schedule_version'),
+        );
+
+        $resource = new UserResource($result['user']);
+
+        return $result['conflict']
+            ? $resource->additional(['message' => 'График уже изменён. Загрузите актуальную версию.'])->response()->setStatusCode(409)
+            : $resource;
     }
 
     public function updateBooking(MasterBookingUpdateRequest $request, User $user, MasterBookingService $booking): UserResource|JsonResponse

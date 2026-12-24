@@ -96,6 +96,21 @@ class VisitRaceTest extends TestCase
         $this->assertOnlyTheWorkerBooked();
     }
 
+    public function test_booking_waiting_for_a_just_changed_master_schedule_is_refused(): void
+    {
+        // The schedule editor closes all days, holds the same master lock and commits
+        // only after the booking connection is actually observed waiting for it.
+        $this->startWorker('schedule');
+        $this->postJson('/api/admin/visits', $this->workerVisit)
+            ->assertUnprocessable()->assertJsonValidationErrors('starts_at');
+        $this->worker->wait();
+        $this->assertSame("SCHEDULED\nWAITED\nCOMMITTED\n", str_replace("\r", '', $this->worker->getOutput()), $this->worker->getErrorOutput());
+        $this->assertDatabaseCount('visits', 0);
+        $master = User::query()->findOrFail($this->workerVisit['master_id']);
+        $this->assertSame(2, $master->schedule_version);
+        $this->assertSame(array_fill(0, 7, null), $master->weekly_schedule);
+    }
+
     public function test_moving_a_visit_to_a_time_being_booked_gets_a_validation_error(): void
     {
         $visit = $this->visit();
@@ -190,9 +205,9 @@ class VisitRaceTest extends TestCase
     }
 
     /**
-     * Returns when the worker has booked the laser and holds its lock.
+     * Returns when the worker holds the resource lock for a booking or schedule update.
      */
-    private function startWorker(): void
+    private function startWorker(string $operation = 'book'): void
     {
         $connectionId = DB::selectOne('select connection_id() as id')->id;
         $ini = php_ini_loaded_file();
@@ -204,6 +219,7 @@ class VisitRaceTest extends TestCase
             (string) $connectionId,
             base64_encode(json_encode($this->workerVisit, JSON_THROW_ON_ERROR)),
             $this->workerReadyPath,
+            $operation,
         ], base_path(), timeout: 60);
         $this->worker->start();
 
@@ -211,7 +227,7 @@ class VisitRaceTest extends TestCase
         $deadline = microtime(true) + 10;
         while (! is_file($this->workerReadyPath)) {
             if (! $this->worker->isRunning() || microtime(true) > $deadline) {
-                $this->fail('The worker did not book: '.$this->worker->getOutput().$this->worker->getErrorOutput());
+                $this->fail('The worker did not reach its locked operation: '.$this->worker->getOutput().$this->worker->getErrorOutput());
             }
             usleep(25_000);
             clearstatcache(true, $this->workerReadyPath);

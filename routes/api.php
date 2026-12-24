@@ -49,6 +49,8 @@ Route::prefix('admin')->middleware(['web', 'auth'])->name('admin.')->group(funct
         ->middleware('can:manage-user-accounts');
     Route::patch('users/{user}/booking', [UserController::class, 'updateBooking'])
         ->middleware('can:manage-user-accounts')->name('users.booking.update');
+    Route::patch('users/{user}/schedule', [UserController::class, 'updateSchedule'])
+        ->middleware('can:manage-user-accounts')->name('users.schedule.update');
 
     // Admins only (gate), the menu item alone is not a protection.
     Route::middleware('can:view-site-inquiries')->group(function (): void {

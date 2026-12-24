@@ -43,6 +43,7 @@ class User extends Authenticatable
             $user->is_bookable ??= $user->role === UserRole::MASTER;
             $user->all_services ??= true;
             $user->booking_version ??= 1;
+            $user->schedule_version ??= 1;
         });
     }
 
@@ -72,6 +73,9 @@ class User extends Authenticatable
             'all_services' => 'bool',
             'qualified_service_ids' => 'array',
             'booking_version' => 'int',
+            'weekly_schedule' => 'array',
+            'schedule_exceptions' => 'array',
+            'schedule_version' => 'int',
         ];
     }
 
