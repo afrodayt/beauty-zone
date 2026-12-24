@@ -36,10 +36,18 @@
               :aria-expanded="isOpen(entry.service.slug) ? 'true' : 'false'"
               :aria-controls="panelId(entry.service.slug)"
               @click="toggle(entry.service.slug)">
-              <span>{{ entry.service.name }}</span>
+              <span>
+                {{ entry.service.name }}
+                <span v-if="entry.promotions.length" class="bz-promo__badge bz-accordion__badge">Akcia</span>
+              </span>
               <span class="bz-accordion__icon" aria-hidden="true"></span>
             </button>
           </h2>
+          <!-- Closed section: its current promotions stay readable; an open one shows them in the table. -->
+          <div v-if="entry.promotions.length && !isOpen(entry.service.slug)" class="bz-accordion__promos">
+            <PromoList :entries="entry.promotions" :aria-label="`Aktuálne akcie – ${entry.service.name}`" />
+            <p class="bz-promo-terms">{{ promoTerms }}</p>
+          </div>
           <div v-show="isOpen(entry.service.slug)" :id="panelId(entry.service.slug)" class="bz-accordion__panel">
             <!-- Explicit roles: on phones the rows are laid out as a grid, which may drop native table semantics. -->
             <table v-if="entry.items.length" class="bz-price-table" role="table">
@@ -66,6 +74,7 @@
               </tbody>
             </table>
             <p v-else class="bz-accordion__empty">Ceny pre túto službu zatiaľ nie sú zverejnené.</p>
+            <p v-if="entry.promotions.length" class="bz-promo-terms">{{ promoTerms }}</p>
             <a class="bz-arrow-link" :href="entry.service.url">
               Viac o službe
               <span class="visually-hidden">– {{ entry.service.name }}</span>
@@ -81,9 +90,18 @@
 <script setup>
 import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import PriceAmount from "./PriceAmount.vue";
+import PromoList from "./PromoList.vue";
 import SiteBreadcrumbs from "./SiteBreadcrumbs.vue";
 import SiteLayout from "./SiteLayout.vue";
-import { afterPageLoad, currentHashId, orderHref, prefersReducedMotion, servicesById } from "./pageData.js";
+import {
+  activePromotions,
+  afterPageLoad,
+  currentHashId,
+  orderHref,
+  prefersReducedMotion,
+  promoTerms,
+  servicesById,
+} from "./pageData.js";
 
 const props = defineProps({
   pageData: { type: Object, required: true },
@@ -96,7 +114,11 @@ const breadcrumbs = [{ label: "Úvod", href: "/" }, { label: "Cenník" }];
 
 // Prices come only from the server (site_prices via ServiceCatalog), already formatted for sk-SK / EUR.
 const sections = (props.pageData.prices ?? [])
-  .map((entry) => ({ service: byId.get(entry.serviceId), items: entry.items }))
+  .map((entry) => ({
+    service: byId.get(entry.serviceId),
+    items: entry.items,
+    promotions: activePromotions([entry], byId),
+  }))
   .filter((entry) => entry.service);
 const slugs = new Set(sections.map((entry) => entry.service.slug));
 const hasPrices = sections.some((entry) => entry.items.length > 0);

@@ -42,6 +42,7 @@
               <label class="form-label small mb-1" for="promo-new-price">Акционная цена или скидка</label>
               <PromoPriceInput
                 id="promo-new-price"
+                :key="createdCount"
                 v-model="newPromo.promo_price"
                 :regular-cents="selectedPrice?.price_cents ?? null"
                 :invalid="!!newErrors.promo_price"
@@ -124,10 +125,13 @@
             </button>
           </div>
           <p class="small text-secondary mb-0 w-100">
-            Идущая акция сразу видна на сайте: в Cenníku, на странице услуги и в форме заявки. Оплаты, визиты и пакеты
-            она не меняет. Время салона ({{ timezone }}): акция действует с 00:00 первого дня до 23:59:59 последнего.
-            Обычная цена берётся из «Услуги и цены»; если она станет не выше акционной, акция не применяется. У позиции
-            может быть только одна идущая или запланированная акция.
+            Идущая акция сразу видна на сайте: на главной, в Cenníku, на странице услуги и в форме заявки. Цена
+            действует по дню отправки заявки, визит может быть позже. В новый визит, созданный из заявки, переносится
+            подтверждённая клиентом цена, в том числе акционная; до сохранения визита её можно изменить. Уже созданные
+            визиты, оплаты и пакеты акция не меняет. Время салона ({{ timezone }}): акция действует с 00:00 первого дня
+            до 23:59:59 последнего. Обычная цена берётся из «Услуги и цены»; при её изменении акционная цена остаётся
+            прежней, а если обычная станет не выше акционной, акция не применяется. У позиции может быть только одна
+            идущая или запланированная акция.
           </p>
         </div>
 
@@ -359,6 +363,8 @@ const writing = computed(() => creating.value || rows.value.some((row) => row.bu
 
 const emptyPromo = { price_id: "", promo_price: "", starts_on: "", ends_on: "" };
 const newPromo = reactive({ ...emptyPromo });
+// A created promotion starts the discount field anew: a percent left there would silently apply to the next item.
+const createdCount = ref(0);
 const newErrors = ref({});
 // The exact "create" request whose result is unknown; only it may be sent until the server answers.
 const attempt = ref(null);
@@ -765,6 +771,7 @@ async function createPromotion() {
     );
     attempt.value = null;
     Object.assign(newPromo, { ...emptyPromo });
+    createdCount.value++;
   } catch (exception) {
     const response = exception?.response;
     if (createOutcome(response, wasUnknown) === "refused") {

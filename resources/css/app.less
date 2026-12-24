@@ -1304,6 +1304,7 @@ html.bz-scroll-lock {
 }
 
 .bz-promo__until {
+  white-space: normal;
   color: var(--bz-on-dark-muted);
   font-size: 0.85rem;
 }
@@ -1330,6 +1331,84 @@ html.bz-scroll-lock {
 
 .bz-inquiry__promo {
   margin: 8px 0 0;
+}
+
+.bz-promo-terms {
+  display: block;
+  margin: 8px 0 14px;
+  color: var(--bz-on-dark-muted);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.bz-inquiry__promo .bz-promo-terms {
+  margin-block: 4px 0;
+}
+
+/* Current promotions readable without a click (PromoList.vue): homepage and closed Cenník sections. */
+.bz-promo-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bz-promo-list__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  padding-block: 10px;
+  border-bottom: 1px solid var(--bz-rule);
+}
+
+.bz-promo-list__label {
+  flex: 1 1 200px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.bz-promo-list__service {
+  display: block;
+  color: var(--bz-on-dark-muted);
+  font-size: 0.85rem;
+}
+
+.bz-accordion__promos {
+  padding: 0 18px;
+}
+
+.bz-accordion__badge {
+  margin-left: 8px;
+  font-family: var(--bz-sans);
+  vertical-align: middle;
+}
+
+.bz-section__title.bz-home-promos__title {
+  margin-bottom: 14px;
+}
+
+.bz-home-promos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 12px;
+
+  .bz-promo-list__item {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 14px 18px 8px;
+    border: 1px solid rgba(245, 240, 234, 0.22);
+    border-radius: 6px;
+    background: var(--bz-dark-soft);
+  }
+
+  .bz-promo-list__label {
+    flex: 0 0 auto;
+  }
+
+  .bz-arrow-link {
+    margin-top: auto;
+  }
 }
 
 .bz-price-table {
@@ -1399,7 +1478,8 @@ html.bz-scroll-lock {
     padding-inline: 14px;
   }
 
-  .bz-accordion__panel {
+  .bz-accordion__panel,
+  .bz-accordion__promos {
     padding-inline: 14px;
   }
 }
@@ -1436,6 +1516,10 @@ html.bz-scroll-lock {
     .bz-promo {
       flex-direction: column;
       align-items: flex-end;
+    }
+
+    .bz-promo__until {
+      max-width: 150px;
     }
 
     // The column head of the order links: kept for screen readers, no room taken.

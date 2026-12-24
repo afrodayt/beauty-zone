@@ -33,6 +33,7 @@
             </a>
           </li>
         </ul>
+        <p v-if="promotedPrices.length" class="bz-promo-terms">{{ promoTerms }}</p>
         <p class="bz-service__text">
           {{ service.hasPrices ? "Ceny tejto služby nájdete v cenníku." : "Cenník pre túto službu pripravujeme." }}
         </p>
@@ -50,7 +51,7 @@
 import PriceAmount from "./PriceAmount.vue";
 import SiteBreadcrumbs from "./SiteBreadcrumbs.vue";
 import SiteLayout from "./SiteLayout.vue";
-import { orderHref, servicesById, servicesUrl } from "./pageData.js";
+import { orderHref, promoTerms, servicesById, servicesUrl } from "./pageData.js";
 import { textParagraphs } from "./textParagraphs.js";
 
 const props = defineProps({

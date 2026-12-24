@@ -22,7 +22,7 @@
               <a :href="phoneToTelHref(inquiry.phone)" class="alert-link">{{ inquiry.phone }}</a>
             </div>
             <div>
-              {{ [inquiry.service_name, inquiry.price_label, inquiry.price_formatted].filter(Boolean).join(" — ") }}
+              {{ [inquiry.service_name, inquiryPrice(inquiry)].filter(Boolean).join(" — ") }}
             </div>
             <div>Желаемая дата: {{ formatInquiryDate(inquiry.preferred_date) }}</div>
             <div v-if="inquiry.comment" class="inquiry-comment">Комментарий: {{ inquiry.comment }}</div>
@@ -142,6 +142,9 @@
             <div class="col-md-3">
               <label class="form-label">Цена, EUR</label>
               <input v-model.number="form.price" type="number" min="0" step="0.01" class="form-control" required />
+              <div v-if="inquiry && draft.price !== null" class="form-text">
+                Перенесена цена, которую клиент подтвердил в заявке, в том числе акционная. Её можно изменить.
+              </div>
             </div>
             <div class="col-md-3">
               <label class="form-label">Метод оплаты</label>
@@ -215,7 +218,7 @@ import ClientCreateModal from "../components/ClientCreateModal.vue";
 import { api } from "../services/api";
 import { eventBus, events } from "../services/eventBus";
 import { pushFlash } from "../services/flash";
-import { formatInquiryDate, inquiryStatus } from "../services/inquiries";
+import { formatInquiryDate, inquiryPrice, inquiryStatus } from "../services/inquiries";
 import { enumLabel } from "../services/labels";
 import { phoneToTelHref } from "../services/phone";
 import { formatSalonDateTime, salonInputToUtcIso, toSalonInput } from "../services/salonTime";

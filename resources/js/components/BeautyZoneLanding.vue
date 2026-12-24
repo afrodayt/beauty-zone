@@ -37,7 +37,15 @@
           <p class="bz-page__lead bz-home-inquiry__lead">
             Vyberte službu a dostupný deň. Nechajte nám kontakt a termín spolu dohodneme telefonicky.
           </p>
-          <InquiryForm :page-data="pageData" />
+          <InquiryForm ref="inquiryForm" :page-data="pageData" />
+        </div>
+      </section>
+
+      <section v-if="promotions.length" id="akcie" class="bz-section" aria-labelledby="bz-promos-title">
+        <div class="bz-shell">
+          <h2 id="bz-promos-title" class="bz-section__title bz-home-promos__title">Aktuálne akcie</h2>
+          <PromoList class="bz-home-promos" :entries="promotions" show-service :order="orderPromotion" />
+          <p class="bz-promo-terms">{{ promoTerms }}</p>
         </div>
       </section>
 
@@ -78,10 +86,22 @@
 </template>
 
 <script setup>
+import { computed, reactive, ref } from "vue";
 import InquiryForm from "./site/InquiryForm.vue";
+import PromoList from "./site/PromoList.vue";
 import SiteFooter from "./site/SiteFooter.vue";
 import SiteHeader from "./site/SiteHeader.vue";
-import { buildServiceMenu, ctaHref, navLinks, pricingUrl, readPageData, servicesUrl } from "./site/pageData.js";
+import {
+  activePromotions,
+  buildServiceMenu,
+  ctaHref,
+  navLinks,
+  pricingUrl,
+  promoTerms,
+  readPageData,
+  servicesById,
+  servicesUrl,
+} from "./site/pageData.js";
 
 // Ilustračné obrázky (AI), pozri BEAUTYZONE-ASSETS.md.
 const heroImage = "/images/beautyzone/hero-portrait-v3.webp";
@@ -89,7 +109,18 @@ const heroImage = "/images/beautyzone/hero-portrait-v3.webp";
 // Katalóg (kategórie a služby) posiela Laravel, pozri config/site_catalog.php.
 // Karty majú vlastné nadpisy z 1. etapy; obrázok a odkaz berú z kategórie katalógu.
 const pageData = readPageData();
+// Shared with the form: when the server reports a changed or ended promotion there, the list below follows.
+pageData.prices = reactive(pageData.prices ?? []);
 const { catalog } = pageData;
+const inquiryForm = ref(null);
+const byId = servicesById(catalog);
+const promotions = computed(() => activePromotions(pageData.prices, byId));
+
+function orderPromotion(serviceId, priceId) {
+  inquiryForm.value?.choose(serviceId, priceId);
+  return inquiryForm.value !== null;
+}
+
 const homeOrderHref = pageData.inquiry ? "#objednat" : ctaHref;
 const serviceMenu = buildServiceMenu(catalog);
 const categories = new Map(catalog.categories.map((category) => [category.id, category]));

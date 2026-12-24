@@ -55,9 +55,7 @@
             </td>
             <td data-label="Услуга">
               <div>{{ inquiry.service_name }}</div>
-              <small v-if="inquiry.price_label || inquiry.price_formatted" class="text-secondary">
-                {{ [inquiry.price_label, inquiry.price_formatted].filter(Boolean).join(" — ") }}
-              </small>
+              <small v-if="inquiryPrice(inquiry)" class="text-secondary">{{ inquiryPrice(inquiry) }}</small>
             </td>
             <td data-label="Желаемая дата" class="text-nowrap">{{ formatInquiryDate(inquiry.preferred_date) }}</td>
             <td data-label="Комментарий" class="inquiry-comment">{{ inquiry.comment || "—" }}</td>
@@ -136,7 +134,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
-import { formatInquiryDate, INQUIRY_STATUSES, inquiryStatus } from "../services/inquiries";
+import { formatInquiryDate, INQUIRY_STATUSES, inquiryPrice, inquiryStatus } from "../services/inquiries";
 import { enumLabel } from "../services/labels";
 import { formatSalonDateTime } from "../services/salonTime";
 

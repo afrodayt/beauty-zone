@@ -152,6 +152,7 @@
           </select>
           <p v-if="selectedPrice?.promotion" class="bz-inquiry__promo" aria-live="polite">
             <PriceAmount :item="selectedPrice" />
+            <span class="bz-promo-terms">{{ promoTerms }}</span>
           </p>
           <p :id="hintId('price')" class="bz-field__hint">Nepovinné. Rozsah ošetrenia môžeme dohodnúť aj spolu.</p>
           <p v-if="errors.price" :id="errorId('price')" class="bz-field__error">{{ errors.price }}</p>
@@ -237,7 +238,7 @@ import { computed, nextTick, reactive, ref } from "vue";
 import ClusteredDateCalendar from "./ClusteredDateCalendar.vue";
 
 import PriceAmount from "./PriceAmount.vue";
-import { formatDate, fromPrice } from "./pageData.js";
+import { formatDate, fromPrice, prefersReducedMotion, promoTerms } from "./pageData.js";
 
 const props = defineProps({
   pageData: { type: Object, required: true },
@@ -252,7 +253,7 @@ const catalog = props.pageData.catalog;
 const config = props.pageData.inquiry;
 
 // Cenník items per service (amounts from the server). The server may later report a new amount
-// or a withdrawn item, so this is local state.
+// or a withdrawn item. The homepage passes reactive items and shows the same changes in its promotions.
 const pricesByService = reactive(
   Object.fromEntries((props.pageData.prices ?? []).map((entry) => [entry.serviceId, entry.items]))
 );
@@ -376,6 +377,25 @@ function onPriceChange() {
   clearError("price");
   dropPriceQuestion();
 }
+
+// A promotion picked next to the form: the same as choosing both in the lists, so everything already typed stays.
+async function choose(serviceId, priceId) {
+  if (sent.value) {
+    await startOver();
+  }
+  // A request on its way must match its confirmation: then the form is only shown.
+  if (!sending.value) {
+    form.serviceId = serviceId;
+    form.priceId = priceId;
+    onServiceChange();
+    await nextTick();
+  }
+  const field = document.getElementById(fieldId("price")) ?? submitButton.value;
+  field?.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "instant" : "smooth" });
+  field?.focus({ preventScroll: true });
+}
+
+defineExpose({ choose });
 
 function focusField(field) {
   document.getElementById(fieldId(field))?.focus();
@@ -608,8 +628,11 @@ function applyFieldErrors(serverErrors, body) {
   // The item that was sent is no longer offered: drop it from that service's choice.
   let note = null;
   if (fieldErrors.price && body.price_id) {
-    const remaining = (pricesByService[body.service_id] ?? []).filter((item) => item.id !== body.price_id);
-    pricesByService[body.service_id] = remaining;
+    const remaining = pricesByService[body.service_id] ?? [];
+    const withdrawn = remaining.findIndex((item) => item.id === body.price_id);
+    if (withdrawn !== -1) {
+      remaining.splice(withdrawn, 1);
+    }
     if (form.priceId === body.price_id) {
       form.priceId = "";
     }

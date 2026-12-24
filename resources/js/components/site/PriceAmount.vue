@@ -9,7 +9,11 @@
       <span class="visually-hidden">Akciová cena</span>
       {{ fromPrice(item.priceFormatted) }}
     </strong>
-    <span class="bz-promo__until">do {{ formatDate(item.promotion.endsOn) }} vrátane</span>
+    <span class="bz-promo__until">
+      žiadosť pošlite do
+      <span class="bz-nowrap">{{ formatDate(item.promotion.endsOn) }}</span>
+      vrátane
+    </span>
   </span>
   <span v-else>{{ fromPrice(item.priceFormatted) }}</span>
 </template>

@@ -50,6 +50,30 @@ export function fromPrice(priceFormatted) {
   return `od\u00A0${priceFormatted}`;
 }
 
+// Owner's rule: the day the request is sent decides about the promotion price, not the day of the visit.
+export const promoTerms =
+  "Pre akciovú cenu rozhoduje deň odoslania žiadosti. Samotné ošetrenie môže byť aj po skončení akcie.";
+
+// Items in a current promotion with their service, in Cenník order. The server decides what is in a promotion.
+export function activePromotions(prices, byId) {
+  return prices.flatMap((entry) => {
+    const service = byId.get(entry.serviceId);
+    return service ? entry.items.filter((item) => item.promotion).map((item) => ({ service, item })) : [];
+  });
+}
+
+// Ctrl/Cmd/Shift/Alt-click and other buttons keep the browser's own behaviour (e.g. a new tab).
+export function isPlainClick(event) {
+  return (
+    !event.defaultPrevented &&
+    event.button === 0 &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    !event.altKey
+  );
+}
+
 // "2026-12-24" -> "24. 12. 2026" (Slovak format).
 export function formatDate(value) {
   const [year, month, day] = value.split("-").map(Number);

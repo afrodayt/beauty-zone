@@ -3,8 +3,8 @@
     <div class="bz-shell bz-page__inner">
       <SiteBreadcrumbs :items="breadcrumbs" />
       <header class="bz-page__head">
-        <h1 class="bz-page__title">Objednat sa</h1>
-        <p class="bz-page__lead">Nechajte nam kontakt a ozveme sa vam. Termin osetrenia spolu dohodneme telefonicky.</p>
+        <h1 class="bz-page__title">Objednať sa</h1>
+        <p class="bz-page__lead">Nechajte nám kontakt a ozveme sa vám. Termín ošetrenia spolu dohodneme telefonicky.</p>
       </header>
       <InquiryForm :page-data="pageData" @sent-change="sent = $event" />
     </div>
@@ -19,5 +19,5 @@ import SiteLayout from "./SiteLayout.vue";
 
 defineProps({ pageData: { type: Object, required: true } });
 const sent = ref(false);
-const breadcrumbs = [{ label: "Uvod", href: "/" }, { label: "Objednat sa" }];
+const breadcrumbs = [{ label: "Úvod", href: "/" }, { label: "Objednať sa" }];
 </script>
