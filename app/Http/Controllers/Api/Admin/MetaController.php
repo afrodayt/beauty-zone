@@ -27,7 +27,8 @@ class MetaController extends Controller
                 ->map(static fn (Service $service): array => $service->only(['id', 'name', 'color', 'base_price', 'required_device_id'])),
             'devices' => Device::query()->select(['id', 'name'])->orderBy('name')->get(),
             'masters' => User::query()
-                ->select(['id', 'name', 'email'])
+                // The visit/calendar selector needs only these two fields, not account login identifiers.
+                ->select(['id', 'name'])
                 ->where('role', UserRole::MASTER->value)
                 ->orderBy('name')
                 ->get(),

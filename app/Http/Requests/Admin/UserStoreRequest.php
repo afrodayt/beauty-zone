@@ -10,7 +10,7 @@ class UserStoreRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return true;
+        return $this->user()?->can('manage-user-accounts') ?? false;
     }
 
     /**

@@ -22,7 +22,7 @@ class AdminApiTest extends TestCase
     {
         parent::setUp();
 
-        $this->actingAs(User::factory()->create());
+        $this->actingAs(User::factory()->create(['role' => UserRole::ADMIN]));
     }
 
     public function test_it_creates_client_via_admin_api(): void

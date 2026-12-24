@@ -50,6 +50,9 @@ class AppServiceProvider extends ServiceProvider
         // Public order form: enough for retries and corrections, not for flooding.
         RateLimiter::for('site-inquiry', static fn (Request $request): Limit => Limit::perMinute(10)->by((string) $request->ip()));
 
+        // Account management changes trust boundaries and exposes login identifiers. Admins only.
+        Gate::define('manage-user-accounts', static fn (User $user): bool => $user->role === UserRole::ADMIN);
+
         // Site inquiries hold client personal data: admins only, checked on the server.
         Gate::define('view-site-inquiries', static fn (User $user): bool => $user->role === UserRole::ADMIN);
 

@@ -59,7 +59,12 @@
             </div>
             <div class="col-12">
               <label class="form-label">Пароль</label>
-              <input v-model="form.password" type="text" class="form-control" required />
+              <input
+                v-model="form.password"
+                type="password"
+                autocomplete="new-password"
+                class="form-control"
+                required />
             </div>
             <div class="col-12">
               <button class="btn btn-success" type="submit" :disabled="loading">
@@ -177,6 +182,9 @@ async function loadUsers(page = 1) {
 }
 
 async function createUser() {
+  if (loading.value) {
+    return;
+  }
   loading.value = true;
   try {
     await api.post("/users", form);

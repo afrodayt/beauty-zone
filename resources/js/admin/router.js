@@ -36,7 +36,14 @@ export function createRouter() {
           { path: "/calendar", name: "calendar", component: CalendarView, meta: { breadcrumb: "Календарь" } },
           { path: "/packages", name: "packages", component: Packages, meta: { breadcrumb: "Пакеты" } },
           { path: "/devices", name: "devices", component: Devices, meta: { breadcrumb: "Оборудование" } },
-          { path: "/users", name: "users", component: Users, meta: { breadcrumb: "Пользователи" } },
+          {
+            path: "/users",
+            name: "users",
+            component: Users,
+            meta: { breadcrumb: "Пользователи" },
+            // Convenience only; the server enforces the authorization on every account API request.
+            beforeEnter: () => (window.__ADMIN_USER__?.role === "ADMIN" ? true : { name: "clients" }),
+          },
           { path: "/inquiries", name: "inquiries", component: SiteInquiries, meta: { breadcrumb: "Заявки" } },
           {
             path: "/prices",

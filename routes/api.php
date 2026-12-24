@@ -43,7 +43,10 @@ Route::prefix('admin')->middleware(['web', 'auth'])->name('admin.')->group(funct
         ->parameters(['client-packages' => 'clientPackage']);
     Route::apiResource('payments', PaymentController::class);
     Route::apiResource('expenses', ExpenseController::class);
-    Route::apiResource('users', UserController::class)->only(['index', 'store']);
+    // Never let a MASTER enumerate accounts or create a privileged account.
+    Route::apiResource('users', UserController::class)
+        ->only(['index', 'store'])
+        ->middleware('can:manage-user-accounts');
 
     // Admins only (gate), the menu item alone is not a protection.
     Route::middleware('can:view-site-inquiries')->group(function (): void {

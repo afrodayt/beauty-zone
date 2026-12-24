@@ -8,15 +8,19 @@ use App\Http\Resources\Admin\UserResource;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\Gate;
 
 class UserController extends Controller
 {
     public function index(Request $request): AnonymousResourceCollection
     {
+        Gate::authorize('manage-user-accounts');
+
         $search = trim((string) $request->string('search', ''));
         $role = $request->string('role')->toString();
 
         $users = User::query()
+            ->select(['id', 'name', 'email', 'role', 'created_at', 'updated_at'])
             ->when($search !== '', static function ($query) use ($search): void {
                 $query->where(function ($subQuery) use ($search): void {
                     $subQuery
