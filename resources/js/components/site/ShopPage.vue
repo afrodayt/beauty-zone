@@ -5,7 +5,8 @@
       <header class="bz-page__head">
         <h1 class="bz-page__title">Kozmetika</h1>
         <p class="bz-page__lead">
-          Vyberte si produkt a pošlite nám žiadosť o rezerváciu. Ozveme sa vám a dohodneme osobný odber v salóne.
+          Vyberte si kozmetiku a pošlite nám nezáväznú žiadosť o rezerváciu. Ozveme sa vám a dohodneme osobný odber v
+          salóne. Nákup ani platba cez internet nie sú potrebné.
         </p>
       </header>
 
@@ -29,9 +30,9 @@
             v-if="product.available"
             type="button"
             class="bz-btn bz-btn--gold"
-            :aria-label="`Rezervovať: ${product.title}`"
+            :aria-label="`Nezáväzne rezervovať: ${product.title}`"
             @click="openFor(product)">
-            Rezervovať
+            Nezáväzne rezervovať
           </button>
         </li>
       </ul>
@@ -46,12 +47,16 @@
       <div v-if="selected" class="bz-shop-dialog__body">
         <template v-if="sent">
           <h2 id="bz-shop-dialog-title" ref="titleEl" class="bz-inquiry-done__title" tabindex="-1">
-            Žiadosť sme prijali, rezervácia ešte nie je potvrdená
+            Nezáväznú žiadosť sme prijali
           </h2>
           <p class="bz-inquiry-done__text">
             Na číslo
             <span class="bz-nowrap">{{ sent.phone }}</span>
-            sa vám ozveme, keď overíme dostupnosť. Produkt je rezervovaný až po našom potvrdení.
+            sa vám ozveme, keď overíme dostupnosť. Samotné odoslanie nie je potvrdením rezervácie. Kúpa aj platba
+            prebiehajú výhradne v salóne; rezerváciu môžete bezplatne zrušiť alebo produkt nekúpiť.
+          </p>
+          <p v-if="sent.keyRetained" class="bz-inquiry-done__text">
+            Ďalšiu žiadosť radšej dohodnite telefonicky; prehliadač nedokázal ukončiť tento pokus bezpečne.
           </p>
           <dl class="bz-inquiry-done__summary">
             <div>
@@ -63,7 +68,7 @@
               <dd>{{ sent.quantity }} × {{ sent.priceFormatted }}</dd>
             </div>
             <div>
-              <dt>Spolu</dt>
+              <dt>Predpokladaná cena spolu</dt>
               <dd>{{ sent.totalFormatted }}</dd>
             </div>
           </dl>
@@ -73,9 +78,11 @@
         <form v-else class="bz-inquiry" novalidate autocomplete="off" @submit.prevent="submit">
           <div>
             <h2 id="bz-shop-dialog-title" ref="titleEl" class="bz-inquiry-done__title" tabindex="-1">
-              Rezervácia: {{ selected.title }}
+              Nezáväzná rezervácia: {{ selected.title }}
             </h2>
-            <p class="bz-inquiry__note">Cena za kus: {{ selected.priceFormatted }}. Platba a odber v salóne.</p>
+            <p class="bz-inquiry__note">
+              Cena za kus: {{ selected.priceFormatted }}. Nákup, platba a odber výhradne v salóne.
+            </p>
           </div>
 
           <div
@@ -121,7 +128,8 @@
           </fieldset>
 
           <p class="bz-inquiry__note">
-            Odoslaním žiadosti ešte nie je produkt rezervovaný. Rezerváciu vám potvrdí salón.
+            Odoslanie žiadosti vás nezaväzuje k nákupu ani k platbe. Rezerváciu potvrdzuje salón. Môžete ju bezplatne
+            zrušiť alebo produkt nekúpiť.
           </p>
 
           <div class="bz-inquiry__actions">
@@ -132,7 +140,7 @@
               class="bz-btn bz-btn--gold bz-btn--lg"
               :class="{ 'is-busy': sending }"
               :aria-disabled="sending ? 'true' : null">
-              {{ sending ? "Odosielame…" : "Odoslať žiadosť" }}
+              {{ sending ? "Odosielame…" : "Odoslať nezáväznú žiadosť" }}
             </button>
             <button type="button" class="bz-inquiry__secondary" :disabled="sending" @click="closeDialog">
               Zavrieť
@@ -149,6 +157,7 @@ import axios from "axios";
 import { nextTick, onBeforeUnmount, reactive, ref } from "vue";
 import SiteBreadcrumbs from "./SiteBreadcrumbs.vue";
 import SiteLayout from "./SiteLayout.vue";
+import { createReservationAttempts, ReservationAttemptStorageError } from "../../services/shopReservationAttempts";
 
 const props = defineProps({
   pageData: { type: Object, required: true },
@@ -257,43 +266,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove("bz-scroll-lock"
 
 /* ----- Attempt key ----- */
 
-// One idempotency key per product until its request is saved, as in the order form (InquiryPage.vue): after a
-// lost answer the request may already be saved, and the same key then returns it instead of a second one.
-// Only the key and its time are kept in sessionStorage (to survive a reload), for 30 minutes from the last send.
-const ATTEMPT_TTL_MS = 30 * 60 * 1000;
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const attemptKeys = new Map();
-const storageName = (productId) => `bz-shop-attempt-${productId}`;
-
-function storedKey(productId) {
-  try {
-    const [key, savedAt] = (window.sessionStorage.getItem(storageName(productId)) ?? "").split("|");
-    const age = Date.now() - Number(savedAt);
-    return UUID_PATTERN.test(key) && age >= 0 && age < ATTEMPT_TTL_MS ? key : null;
-  } catch {
-    return null; // storage blocked: the key lives in memory only
-  }
-}
-
-function attemptKey(productId) {
-  const key = attemptKeys.get(productId) ?? storedKey(productId) ?? newKey();
-  attemptKeys.set(productId, key);
-  try {
-    window.sessionStorage.setItem(storageName(productId), `${key}|${Date.now()}`);
-  } catch {
-    // storage blocked: the key lives in memory only
-  }
-  return key;
-}
-
-function finishAttempt(productId) {
-  attemptKeys.delete(productId);
-  try {
-    window.sessionStorage.removeItem(storageName(productId));
-  } catch {
-    // storage blocked: nothing stored
-  }
-}
+const attempts = createReservationAttempts(() => window.sessionStorage, newKey);
 
 // crypto.randomUUID() needs HTTPS; getRandomValues() does not.
 function newKey() {
@@ -343,7 +316,7 @@ async function send(refreshSessionOn419 = true) {
     const response = await axios.post(
       config.submitUrl,
       {
-        idempotency_key: attemptKey(product.id),
+        idempotency_key: attempts.key(product.id),
         product_id: product.id,
         // What the visitor sees; the server compares it with the current product.
         expected_price_cents: product.priceCents,
@@ -358,8 +331,8 @@ async function send(refreshSessionOn419 = true) {
       // Not the answer of this endpoint (e.g. a proxy page): the result is unknown, the key is kept.
       throw new Error("Unexpected answer");
     }
-    finishAttempt(product.id);
-    sent.value = { ...response.data.reservation, phone: normalizedPhone(phone) };
+    const cleared = attempts.finish(product.id);
+    sent.value = { ...response.data.reservation, phone: normalizedPhone(phone), keyRetained: !cleared };
     sending.value = false;
     await showDialog();
   } catch (error) {
@@ -369,7 +342,12 @@ async function send(refreshSessionOn419 = true) {
       return;
     }
     sending.value = false;
-    showError(error.response, product);
+    if (error instanceof ReservationAttemptStorageError) {
+      alert.value =
+        "Žiadosť sme neodoslali: nepodarilo sa uložiť bezpečný kľúč pokusu. Skontrolujte nastavenia prehliadača alebo kontaktujte salón telefonicky.";
+    } else {
+      showError(error.response, product);
+    }
     await showDialog();
     alertEl.value?.focus();
   }
@@ -417,8 +395,9 @@ function showError(response, product) {
   }
   if (status === 409 && data.code === "idempotency_conflict") {
     // Saved earlier with other data: the visitor's next submit is a new request.
-    finishAttempt(product.id);
-    alert.value = data.message;
+    alert.value = attempts.finish(product.id)
+      ? data.message
+      : "Predchádzajúcu žiadosť sme prijali, ale prehliadač nedokázal ukončiť pokus. Ak ju chcete zmeniť, kontaktujte salón telefonicky.";
     return;
   }
   if (status === 419) {

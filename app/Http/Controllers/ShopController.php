@@ -26,7 +26,7 @@ class ShopController extends Controller
 
         return view('site', [
             'title' => 'Kozmetika | Beauty Zone Poprad',
-            'description' => 'Kozmetika v salóne Beauty Zone v Poprade s rezerváciou na osobný odber.',
+            'description' => 'Kozmetika v salóne Beauty Zone v Poprade s nezáväznou rezerváciou na osobný odber. Nákup a platba iba v salóne.',
             'pageData' => [
                 'page' => 'shop',
                 'catalog' => $catalog->publicCatalog(),

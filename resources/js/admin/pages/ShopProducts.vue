@@ -183,7 +183,7 @@
           class="btn btn-primary"
           type="submit"
           form="shop-product-form"
-          :disabled="saving || conflicts.length > 0">
+          :disabled="saving || conflicts.length > 0 || createUnknown">
           <span v-if="saving" class="spinner-border spinner-border-sm me-1" aria-hidden="true" />
           Сохранить
         </button>
@@ -262,6 +262,7 @@ const photoUrl = ref(null);
 const photoId = ref(null);
 const productErrors = ref({});
 const productMessage = ref("");
+const createUnknown = ref(false);
 // Fields changed both here and elsewhere: [{ field, current }]. Nothing is saved until each one is decided.
 const conflicts = ref([]);
 const draft = reactive({ title: "", description: "", price: "", stock_quantity: 0, is_published: false });
@@ -379,6 +380,7 @@ function moveTo(item, known, message) {
 }
 
 function openProduct(item) {
+  createUnknown.value = false;
   editingId.value = item?.id ?? null;
   lockVersion.value = item?.lock_version ?? null;
   base.value = formValues(item);
@@ -396,7 +398,7 @@ const openCreate = () => openProduct(null);
 const openEdit = (item) => openProduct(item);
 
 async function saveProduct() {
-  if (saving.value || conflicts.value.length) {
+  if (saving.value || conflicts.value.length || createUnknown.value) {
     return;
   }
 
@@ -412,6 +414,12 @@ async function saveProduct() {
       : (await api.post("/shop-products", { ...values, stock_quantity: stockQuantity }, { silent: true })).data;
 
     if (!item) {
+      if (!editingId.value) {
+        createUnknown.value = true;
+        await load();
+        productMessage.value =
+          "Результат создания неизвестен. Закройте форму, обновите и проверьте список товаров перед новой попыткой.";
+      }
       return;
     }
 
@@ -432,10 +440,11 @@ async function saveProduct() {
 
     if (response?.status === 422) {
       productErrors.value = fieldErrors(exception);
-    } else if (!response && !editingId.value) {
+    } else if ((!response || response.status >= 500) && !editingId.value) {
+      createUnknown.value = true;
       await load();
       productMessage.value =
-        "Нет ответа от сервера: товар мог сохраниться. Прежде чем повторить, проверьте, нет ли его уже в списке.";
+        "Товар мог сохраниться. Повтор из этой формы заблокирован: закройте её, обновите и проверьте список товаров перед новой попыткой.";
     } else if (!response) {
       productMessage.value =
         "Нет ответа от сервера: изменения могли сохраниться. Сохраните ещё раз — чужие изменения не будут затёрты.";
