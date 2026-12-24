@@ -13,6 +13,7 @@ use App\Models\Payment;
 use App\Models\Service;
 use App\Models\User;
 use App\Models\Visit;
+use App\Services\Site\InquiryWeekLock;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -29,7 +30,7 @@ class VisitService
 
     private const LOADED_RELATIONS = ['client', 'service', 'device', 'master', 'clientPackage', 'packageRedemption'];
 
-    public function __construct(private readonly MasterScheduleService $schedules) {}
+    public function __construct(private readonly MasterScheduleService $schedules, private readonly InquiryWeekLock $weeks) {}
 
     /**
      * A new visit takes the duration and the required device from its service and keeps them from then on.
@@ -37,6 +38,7 @@ class VisitService
     public function create(VisitData $data): Visit
     {
         return DB::transaction(function () use ($data): Visit {
+            $this->weeks->lockVisit($data->startsAtUtc);
             $service = $this->lockService($data->serviceId);
             $this->ensureServiceActive($service);
             $deviceId = $service->required_device_id ?? $data->deviceId;
@@ -75,12 +77,15 @@ class VisitService
         $expectedClientId = $visit->client_id;
 
         return DB::transaction(function () use ($visit, $data, $expectedClientId): Visit {
+            $expectedStart = $visit->starts_at->toImmutable();
+            $this->weeks->lockVisit($data->startsAtUtc, $expectedStart, $visit->endsAt()->subSecond());
             $service = $this->lockService($data->serviceId);
             $master = $this->lockMaster($data->masterId);
             $devices = $this->lockDevices([$visit->device_id, $data->deviceId, $service->required_device_id]);
             $clients = $this->lockClients([$expectedClientId, $data->clientId]);
             // Locked after the resources, in the same order as everywhere, and read again: $visit may be stale.
             $visit = Visit::query()->lockForUpdate()->findOrFail($visit->id);
+            abort_if(! $visit->starts_at->equalTo($expectedStart), 409, 'Время визита уже изменено. Откройте актуальный визит.');
             abort_if($visit->client_id !== $expectedClientId, 409, 'Клиент визита уже изменён. Откройте актуальный визит.');
             $clientChanged = $visit->client_id !== $data->clientId;
             // Do not move a financial document or silently split the visit/payment between two clients.
@@ -146,8 +151,11 @@ class VisitService
     {
         $expectedClientId = $visit->client_id;
         DB::transaction(function () use ($visit, $expectedClientId): void {
+            $expectedStart = $visit->starts_at->toImmutable();
+            $this->weeks->lockVisit($expectedStart);
             $this->lockClients([$expectedClientId]);
             $visit = Visit::query()->lockForUpdate()->findOrFail($visit->id);
+            abort_if(! $visit->starts_at->equalTo($expectedStart), 409, 'Время визита уже изменено. Откройте актуальный визит.');
             abort_if($visit->client_id !== $expectedClientId, 409, 'Клиент визита уже изменён. Откройте актуальный визит.');
             $this->revertRedemptionIfExists($visit);
             $visit->delete();

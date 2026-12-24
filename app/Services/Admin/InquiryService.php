@@ -8,6 +8,7 @@ use App\Models\Client;
 use App\Models\Service;
 use App\Models\SiteInquiry;
 use App\Models\Visit;
+use App\Services\Site\InquiryWeekLock;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -20,7 +21,7 @@ class InquiryService
     /** A deadlock inside VisitService rolls back everything, so the whole booking is restarted here. */
     private const TRANSACTION_ATTEMPTS = 3;
 
-    public function __construct(private readonly VisitService $visits) {}
+    public function __construct(private readonly VisitService $visits, private readonly InquiryWeekLock $weeks) {}
 
     /**
      * What the visit form can be filled in with. Reads only.
@@ -54,6 +55,7 @@ class InquiryService
     public function changeStatus(SiteInquiry $inquiry, InquiryStatus $expected, InquiryStatus $status): SiteInquiry
     {
         return DB::transaction(function () use ($inquiry, $expected, $status): SiteInquiry {
+            $this->weeks->lock($inquiry->preferred_date?->toDateString());
             $inquiry = SiteInquiry::query()->lockForUpdate()->findOrFail($inquiry->id);
             abort_if($inquiry->status === InquiryStatus::BOOKED, 409, 'По заявке уже создан визит, её статус не меняется.');
             abort_if($inquiry->status !== $expected, 409, 'Статус заявки уже изменил другой пользователь. Проверьте его и повторите.');
@@ -71,6 +73,7 @@ class InquiryService
     public function book(SiteInquiry $inquiry, VisitData $data): Visit
     {
         return DB::transaction(function () use ($inquiry, $data): Visit {
+            $this->weeks->lockVisit($data->startsAtUtc, $inquiry->preferred_date?->toDateString());
             $inquiry = SiteInquiry::query()->lockForUpdate()->findOrFail($inquiry->id);
             // Also when that visit was canceled or deleted: a second one is never made from the same inquiry.
             abort_if($inquiry->status === InquiryStatus::BOOKED, 409, 'По этой заявке визит уже создан. Второй визит не создан.');

@@ -11,6 +11,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Concerns\UsesPublicInquiryCapacity;
 use Tests\Concerns\UsesSitePrices;
 use Tests\TestCase;
 
@@ -21,6 +22,7 @@ use Tests\TestCase;
 class AdminSitePriceTest extends TestCase
 {
     use RefreshDatabase;
+    use UsesPublicInquiryCapacity;
     use UsesSitePrices;
 
     private const URL = '/api/admin/site-prices';
@@ -30,6 +32,7 @@ class AdminSitePriceTest extends TestCase
         parent::setUp();
 
         $this->withoutVite();
+        $this->usePublicInquiryCapacity();
         $this->usePrices([
             ['id' => 'test-hifu-face', 'service_id' => 'hifu', 'label' => 'Testovacia položka', 'price_cents' => 12050],
             ['id' => 'test-hifu-hidden', 'service_id' => 'hifu', 'label' => 'Skrytá položka', 'price_cents' => 5000, 'hidden' => true],
@@ -122,7 +125,7 @@ class AdminSitePriceTest extends TestCase
 
     public function test_an_attempt_saved_before_the_label_check_is_still_recognised_when_repeated(): void
     {
-        $payload = $this->inquiryPayload(12050, null);
+        $payload = [...$this->inquiryPayload(12050, null), 'preferred_date' => null];
         // The fingerprint as it was computed before expected_price_label existed.
         $oldHash = hash('sha256', json_encode(
             ['hifu', 'test-hifu-face', 12050, 'Testovacie Meno', '+421900000001', null, null],
@@ -399,7 +402,7 @@ class AdminSitePriceTest extends TestCase
             'expected_price_label' => $expectedLabel,
             'name' => 'Testovacie Meno',
             'phone' => '+421 900 000 001',
-            'preferred_date' => null,
+            'preferred_date' => \Carbon\CarbonImmutable::today('Europe/Bratislava')->addDay()->toDateString(),
             'comment' => null,
         ];
     }

@@ -5,6 +5,7 @@ namespace App\Services\Site;
 use App\Http\Requests\Site\SiteInquiryRequest;
 use App\Models\SiteInquiry;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -15,7 +16,7 @@ use Illuminate\Validation\ValidationException;
  * Service and price are checked against the server catalog; the amount and the item label the
  * visitor saw must match the current ones, otherwise nothing is saved and the current item is returned.
  *
- * Out of scope here: notifications (Telegram), admin handling, calendar and payments.
+ * No notification, payment or confirmed appointment is created here.
  */
 final class SiteInquiryService
 {
@@ -27,7 +28,9 @@ final class SiteInquiryService
 
     public const PRICE_UNAVAILABLE = 'Vybraná položka cenníka už nie je dostupná. Vyberte inú položku alebo pokračujte bez nej.';
 
-    public function __construct(private readonly ServiceCatalog $catalog) {}
+    public const DATE_UNAVAILABLE = 'Tento deň už nie je dostupný. Vyberte, prosím, iný zelený deň alebo nás kontaktujte.';
+
+    public function __construct(private readonly ServiceCatalog $catalog, private readonly ClusteredInquiryAvailability $availability, private readonly InquiryWeekLock $weeks) {}
 
     /**
      * @param  array{idempotency_key: string, service_id: string, price_id: ?string, expected_price_cents: ?int, expected_price_label?: ?string, name: string, phone: string, preferred_date: ?string, comment: ?string}  $data
@@ -46,53 +49,71 @@ final class SiteInquiryService
             return $this->replay($existing, $hash);
         }
 
-        $this->checkPreferredDate($data['preferred_date']);
-
-        $service = $this->catalog->findService($data['service_id']);
-        if ($service === null) {
-            throw ValidationException::withMessages(['service_id' => self::SERVICE_UNAVAILABLE]);
+        if ($data['preferred_date'] === null) {
+            $this->checkPreferredDate(null);
         }
 
-        $price = null;
-        if ($data['price_id'] !== null) {
-            $price = $this->catalog->findVisiblePrice($service['id'], $data['price_id']);
-            if ($price === null) {
-                throw ValidationException::withMessages(['price_id' => self::PRICE_UNAVAILABLE]);
-            }
-            // The admin can rename an item: the visitor must not get another procedure than the one they chose.
-            // Compared after trimming, like Laravel trims the request (TrimStrings).
-            $label = $data['expected_price_label'] ?? null;
-            $labelChanged = $label !== null && trim($label) !== trim($price['label']);
-            if ($labelChanged || $data['expected_price_cents'] !== $price['price_cents']) {
-                throw new InquiryPriceChangedException($price, $labelChanged);
-            }
-        }
-
-        try {
-            $inquiry = SiteInquiry::query()->create([
-                'idempotency_key' => $data['idempotency_key'],
-                'request_hash' => $hash,
-                'service_id' => $service['id'],
-                'service_name' => $service['name'],
-                'price_id' => $price['id'] ?? null,
-                'price_label' => $price['label'] ?? null,
-                'price_cents' => $price['price_cents'] ?? null,
-                'name' => $data['name'],
-                'phone' => $data['phone'],
-                'preferred_date' => $data['preferred_date'],
-                'comment' => $data['comment'],
-            ]);
-        } catch (UniqueConstraintViolationException $exception) {
-            // The same attempt arrived twice at once and the other request saved it first.
+        return DB::transaction(function () use ($data, $hash): SiteInquiryResult {
+            $this->weeks->lock($data['preferred_date']);
+            // Same-week concurrent retry must replay before any fresh capacity rejection.
             $existing = $this->findByKey($data['idempotency_key']);
-            if ($existing === null) {
-                throw $exception;
+            if ($existing !== null) {
+                return $this->replay($existing, $hash);
+            }
+            $this->checkPreferredDate($data['preferred_date']);
+
+            $service = $this->catalog->findService($data['service_id']);
+            if ($service === null) {
+                throw ValidationException::withMessages(['service_id' => self::SERVICE_UNAVAILABLE]);
             }
 
-            return $this->replay($existing, $hash);
-        }
+            $price = null;
+            if ($data['price_id'] !== null) {
+                $price = $this->catalog->findVisiblePrice($service['id'], $data['price_id']);
+                if ($price === null) {
+                    throw ValidationException::withMessages(['price_id' => self::PRICE_UNAVAILABLE]);
+                }
+                // The admin can rename an item: the visitor must not get another procedure than the one they chose.
+                // Compared after trimming, like Laravel trims the request (TrimStrings).
+                $label = $data['expected_price_label'] ?? null;
+                $labelChanged = $label !== null && trim($label) !== trim($price['label']);
+                if ($labelChanged || $data['expected_price_cents'] !== $price['price_cents']) {
+                    throw new InquiryPriceChangedException($price, $labelChanged);
+                }
+            }
 
-        return new SiteInquiryResult($inquiry, replayed: false);
+            $week = InquiryWeekLock::monday($data['preferred_date']);
+            if (! in_array($data['preferred_date'], $this->availability->dates($data['service_id'], $week, locked: true), true)) {
+                throw ValidationException::withMessages(['preferred_date' => self::DATE_UNAVAILABLE]);
+            }
+
+            try {
+                $inquiry = SiteInquiry::query()->create([
+                    'idempotency_key' => $data['idempotency_key'],
+                    'request_hash' => $hash,
+                    'service_id' => $service['id'],
+                    'service_name' => $service['name'],
+                    'price_id' => $price['id'] ?? null,
+                    'price_label' => $price['label'] ?? null,
+                    'price_cents' => $price['price_cents'] ?? null,
+                    'name' => $data['name'],
+                    'phone' => $data['phone'],
+                    'preferred_date' => $data['preferred_date'],
+                    'comment' => $data['comment'],
+                ]);
+            } catch (UniqueConstraintViolationException $exception) {
+                // A different week can still race on the global idempotency key.
+                // The locking read sees the actual winning row, not the old snapshot.
+                $existing = SiteInquiry::query()->where('idempotency_key', $data['idempotency_key'])->lockForUpdate()->first();
+                if ($existing === null) {
+                    throw $exception;
+                }
+
+                return $this->replay($existing, $hash);
+            }
+
+            return new SiteInquiryResult($inquiry, replayed: false);
+        }, 3);
     }
 
     /**
@@ -126,7 +147,7 @@ final class SiteInquiryService
     private function checkPreferredDate(?string $date): void
     {
         if ($date === null) {
-            return;
+            throw ValidationException::withMessages(['preferred_date' => 'Vyberte dostupný deň v kalendári.']);
         }
         $today = SiteInquiryRequest::today();
         if ($date < $today->toDateString()) {

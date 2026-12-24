@@ -62,9 +62,9 @@ class SitePagesTest extends TestCase
         $this->get('/sluzby/HIFU-lifting')->assertNotFound();
     }
 
-    public function test_prices_are_sent_only_to_the_price_list_and_the_order_form(): void
+    public function test_prices_are_sent_only_to_price_list_and_shared_order_form_pages(): void
     {
-        foreach (['/', '/sluzby', '/sluzby/hifu-lifting'] as $url) {
+        foreach (['/sluzby', '/sluzby/hifu-lifting'] as $url) {
             $this->assertArrayNotHasKey('prices', $this->pageData($this->get($url)), $url);
         }
 
@@ -73,6 +73,7 @@ class SitePagesTest extends TestCase
 
         // Stage 3: the order form shows the amount of the chosen item, so it gets the same public list.
         $this->assertSame($prices, $this->pageData($this->get('/objednavka'))['prices']);
+        $this->assertSame($prices, $this->pageData($this->get('/'))['prices']);
     }
 
     public function test_the_price_list_shows_no_amounts_without_a_confirmed_price_list(): void
@@ -95,13 +96,13 @@ class SitePagesTest extends TestCase
         ], $prices['hifu']);
     }
 
-    public function test_amounts_do_not_leak_outside_the_price_list(): void
+    public function test_amounts_do_not_leak_outside_public_price_list_and_order_form_pages(): void
     {
         $this->usePrices([
             ['id' => 'leak-check-item', 'service_id' => 'hifu', 'label' => 'Kontrolná položka', 'price_cents' => 98765],
         ]);
 
-        foreach (['/', '/sluzby', '/sluzby/hifu-lifting', '/sluzby/peelingy'] as $url) {
+        foreach (['/sluzby', '/sluzby/hifu-lifting', '/sluzby/peelingy'] as $url) {
             $response = $this->get($url);
             $data = $this->pageData($response);
 
@@ -118,7 +119,9 @@ class SitePagesTest extends TestCase
         $this->assertTrue($services['hifu']);
         $this->assertFalse($services['peeling']);
 
-        $this->assertStringContainsString('leak-check-item', $this->get('/cennik')->getContent());
+        foreach (['/cennik', '/objednavka', '/'] as $url) {
+            $this->assertStringContainsString('leak-check-item', $this->get($url)->getContent(), $url);
+        }
     }
 
     public function test_the_homepage_gets_the_catalog_menu(): void

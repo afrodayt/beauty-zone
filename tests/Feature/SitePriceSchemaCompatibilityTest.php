@@ -14,6 +14,7 @@ use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use InvalidArgumentException;
 use PDOException;
+use Tests\Concerns\UsesPublicInquiryCapacity;
 use Tests\Concerns\UsesSitePrices;
 use Tests\TestCase;
 
@@ -30,6 +31,7 @@ use Tests\TestCase;
 class SitePriceSchemaCompatibilityTest extends TestCase
 {
     use RefreshDatabase;
+    use UsesPublicInquiryCapacity;
     use UsesSitePrices;
 
     private const CONFIG_ITEM = [
@@ -41,6 +43,7 @@ class SitePriceSchemaCompatibilityTest extends TestCase
         parent::setUp();
 
         $this->withoutVite();
+        $this->usePublicInquiryCapacity();
         config(['site_catalog.default_prices' => [self::CONFIG_ITEM]]);
     }
 
@@ -217,7 +220,7 @@ class SitePriceSchemaCompatibilityTest extends TestCase
             'expected_price_label' => 'Konfiguračná položka',
             'name' => 'Testovacie Meno',
             'phone' => '+421 900 000 001',
-            'preferred_date' => null,
+            'preferred_date' => \Carbon\CarbonImmutable::today('Europe/Bratislava')->addDay()->toDateString(),
             'comment' => null,
         ];
     }

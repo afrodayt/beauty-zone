@@ -17,7 +17,7 @@ class SiteController extends Controller
 
     public function home(ServiceCatalog $catalog): View
     {
-        return view('welcome', ['pageData' => $this->pageData($catalog, 'home')]);
+        return view('welcome', ['pageData' => [...$this->pageData($catalog, 'home'), 'prices' => $catalog->priceList(), 'inquiry' => $this->inquiryData()]]);
     }
 
     public function services(ServiceCatalog $catalog): View
@@ -68,24 +68,30 @@ class SiteController extends Controller
             ? $catalog->findVisiblePrice($service['id'], $priceId)
             : null;
 
-        $today = SiteInquiryRequest::today();
-
         return view('site', [
             'title' => 'Objednať sa | '.self::SITE_NAME,
             'description' => 'Nechajte nám kontakt a termín v Beauty Zone v Poprade dohodneme telefonicky.',
             'pageData' => [
                 ...$this->pageData($catalog, 'inquiry'),
                 'prices' => $catalog->priceList(),
-                'inquiry' => [
-                    'submitUrl' => route('site.inquiry.store', absolute: false),
-                    'serviceId' => $service['id'] ?? null,
-                    'priceId' => $price['id'] ?? null,
-                    'dateMin' => $today->toDateString(),
-                    'dateMax' => $today->addYear()->toDateString(),
-                    'commentMax' => SiteInquiryRequest::COMMENT_MAX,
-                ],
+                'inquiry' => $this->inquiryData($service['id'] ?? null, $price['id'] ?? null),
             ],
         ]);
+    }
+
+    private function inquiryData(?string $serviceId = null, ?string $priceId = null): array
+    {
+        $today = SiteInquiryRequest::today();
+
+        return [
+            'submitUrl' => route('site.inquiry.store', absolute: false),
+            'availabilityUrl' => route('site.inquiry.availability', absolute: false),
+            'serviceId' => $serviceId,
+            'priceId' => $priceId,
+            'dateMin' => $today->toDateString(),
+            'dateMax' => $today->addYear()->toDateString(),
+            'commentMax' => SiteInquiryRequest::COMMENT_MAX,
+        ];
     }
 
     /**

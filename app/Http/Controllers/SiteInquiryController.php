@@ -3,11 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\Site\SiteInquiryRequest;
+use App\Services\Site\ClusteredInquiryAvailability;
 use App\Services\Site\InquiryConflictException;
 use App\Services\Site\InquiryPriceChangedException;
+use App\Services\Site\InquiryWeekLock;
 use App\Services\Site\ServiceCatalog;
 use App\Services\Site\SiteInquiryService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 /**
  * Accepts the public order form (JSON requests from the form; other clients get Laravel's defaults):
@@ -16,6 +19,25 @@ use Illuminate\Http\JsonResponse;
  */
 class SiteInquiryController extends Controller
 {
+    /** Available civil dates only; never return a master, appointment time or customer data. */
+    public function availability(Request $request, ServiceCatalog $catalog, ClusteredInquiryAvailability $availability): JsonResponse
+    {
+        $data = $request->validate([
+            'service_id' => ['required', 'string', 'max:'.ServiceCatalog::ID_MAX],
+            'week' => ['required', 'date_format:Y-m-d'],
+        ]);
+        $monday = InquiryWeekLock::monday($data['week']);
+        $today = SiteInquiryRequest::today();
+        $dates = $catalog->findService($data['service_id']) === null ? [] : $availability->dates($data['service_id'], $monday);
+
+        return response()->json([
+            'dates' => $dates,
+            'week' => $monday->toDateString(),
+            'today' => $today->toDateString(),
+            'max_date' => $today->addYear()->toDateString(),
+        ])->header('Cache-Control', 'no-store, private');
+    }
+
     public function store(SiteInquiryRequest $request, SiteInquiryService $inquiries): JsonResponse
     {
         try {
