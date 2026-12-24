@@ -1401,7 +1401,7 @@ html.bz-scroll-lock {
 .bz-inquiry {
   display: grid;
   gap: 22px;
-  max-width: 640px;
+  max-width: 1040px;
 }
 
 // Locks the fields while sending; lays them out like the form itself.
@@ -1417,6 +1417,184 @@ html.bz-scroll-lock {
     cursor: progress;
     opacity: 0.75;
   }
+}
+
+.bz-home-inquiry {
+  scroll-margin-top: 85px;
+}
+
+.bz-home-inquiry__lead {
+  margin-bottom: 24px;
+}
+
+.bz-inquiry__details {
+  display: grid;
+  gap: 22px;
+  min-width: 0;
+}
+
+.bz-inquiry__date {
+  min-width: 0;
+}
+
+@media (min-width: 768px) {
+  .bz-inquiry__fields {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    align-items: start;
+    gap: clamp(24px, 4vw, 56px);
+  }
+}
+
+.bz-availability {
+  min-width: 0;
+  padding: clamp(12px, 2vw, 18px);
+  border: 1px solid rgba(245, 240, 234, 0.18);
+  border-radius: 12px;
+  background: var(--bz-dark-soft);
+
+  &:focus-visible {
+    outline: 2px solid var(--bz-accent);
+    outline-offset: 3px;
+  }
+
+  &[aria-invalid="true"] {
+    border-color: #ff8a7a;
+  }
+}
+
+.bz-availability__heading {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.bz-availability__range {
+  margin: 0;
+  color: #fff;
+  font-size: clamp(0.78rem, 1.6vw, 0.95rem);
+  font-weight: 600;
+  text-align: center;
+  line-height: 1.35;
+}
+
+.bz-availability__nav {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid rgba(245, 240, 234, 0.26);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--bz-cta);
+  font: inherit;
+  font-size: 1.5rem;
+  cursor: pointer;
+  &:disabled {
+    color: var(--bz-on-dark-muted);
+    opacity: 0.45;
+    cursor: default;
+  }
+}
+
+.bz-availability__week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: clamp(3px, 0.6vw, 6px);
+}
+
+.bz-availability__column {
+  display: grid;
+  gap: 6px;
+  text-align: center;
+  min-width: 0;
+}
+
+.bz-availability__weekday {
+  color: var(--bz-on-dark-muted);
+  font-size: 0.78rem;
+}
+
+.bz-availability__day {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0;
+  border: 1px solid rgba(245, 240, 234, 0.15);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--bz-on-dark-muted);
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: default;
+
+  &.is-available {
+    border-color: #438d66;
+    color: #c6f5d6;
+    background: #214e37;
+    cursor: pointer;
+  }
+
+  &.is-selected {
+    border-color: var(--bz-accent);
+    background: var(--bz-cta);
+    color: #20180f;
+    box-shadow: inset 0 0 0 1px var(--bz-accent);
+  }
+
+  &:disabled:not(.is-selected) {
+    opacity: 0.5;
+  }
+}
+
+.bz-availability__retry {
+  margin-top: 16px;
+  color: var(--bz-on-dark-muted);
+  font-size: 0.9rem;
+
+  summary {
+    cursor: pointer;
+    color: var(--bz-cta);
+  }
+
+  label {
+    margin-top: 12px;
+  }
+}
+
+.bz-availability__day:focus-visible,
+.bz-availability__nav:focus-visible {
+  outline: 2px solid var(--bz-accent);
+  outline-offset: 2px;
+}
+
+.bz-availability__message,
+.bz-availability__selection {
+  margin: 14px 0 0;
+  color: var(--bz-on-dark-muted);
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.bz-availability__selection strong {
+  color: #fff;
+}
+
+.bz-availability__dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #67b989;
+  margin-right: 4px;
+}
+
+.bz-availability .bz-field__hint a {
+  color: var(--bz-cta);
+  text-decoration: underline;
 }
 
 .bz-inquiry__confirm {

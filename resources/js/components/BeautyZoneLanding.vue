@@ -4,7 +4,7 @@
     <SiteHeader
       :service-menu="serviceMenu"
       :nav-links="navLinks"
-      :cta-href="ctaHref"
+      :cta-href="homeOrderHref"
       :services-url="servicesUrl"
       current="home" />
 
@@ -20,10 +20,24 @@
             <h1 id="bz-hero-title" class="bz-hero__title"><span class="bz-hero__line">Miesto, kde</span> <span class="bz-hero__line">sa začína</span> <span class="bz-hero__line">krása…</span></h1>
             <p class="bz-hero__lead">Estetická starostlivosť o tvár a telo.</p>
             <div class="bz-hero__actions">
-              <a class="bz-btn bz-btn--gold bz-btn--lg" :href="ctaHref">Objednať sa</a>
+              <a class="bz-btn bz-btn--gold bz-btn--lg" :href="homeOrderHref">Objednať sa</a>
               <a class="bz-text-link" :href="pricingUrl">Pozrieť cenník</a>
             </div>
           </div>
+        </div>
+      </section>
+
+      <section
+        v-if="pageData.inquiry"
+        id="objednat"
+        class="bz-section bz-home-inquiry"
+        aria-labelledby="bz-booking-title">
+        <div class="bz-shell">
+          <h2 id="bz-booking-title" class="bz-section__title">Objednať sa</h2>
+          <p class="bz-page__lead bz-home-inquiry__lead">
+            Vyberte službu a dostupný deň. Nechajte nám kontakt a termín spolu dohodneme telefonicky.
+          </p>
+          <InquiryForm :page-data="pageData" />
         </div>
       </section>
 
@@ -64,6 +78,7 @@
 </template>
 
 <script setup>
+import InquiryForm from "./site/InquiryForm.vue";
 import SiteFooter from "./site/SiteFooter.vue";
 import SiteHeader from "./site/SiteHeader.vue";
 import { buildServiceMenu, ctaHref, navLinks, pricingUrl, readPageData, servicesUrl } from "./site/pageData.js";
@@ -73,7 +88,9 @@ const heroImage = "/images/beautyzone/hero-portrait-v3.webp";
 
 // Katalóg (kategórie a služby) posiela Laravel, pozri config/site_catalog.php.
 // Karty majú vlastné nadpisy z 1. etapy; obrázok a odkaz berú z kategórie katalógu.
-const { catalog } = readPageData();
+const pageData = readPageData();
+const { catalog } = pageData;
+const homeOrderHref = pageData.inquiry ? "#objednat" : ctaHref;
 const serviceMenu = buildServiceMenu(catalog);
 const categories = new Map(catalog.categories.map((category) => [category.id, category]));
 
