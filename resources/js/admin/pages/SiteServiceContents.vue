@@ -109,13 +109,24 @@
               </div>
             </div>
 
+            <div v-if="current.pending.length" class="alert alert-warning" role="status">
+              <p class="mb-2">
+                Сервер не подтвердил сохранение: отправленный текст мог уже попасть на сайт или ещё сохраняться.
+                Проверьте состояние. Если оно всё ещё неизвестно, сохраните текущий текст повторно: более новая версия с
+                сайта не будет перезаписана без проверки.
+              </p>
+              <button class="btn btn-sm btn-outline-dark" type="button" :disabled="loading || saving" @click="load">
+                Проверить
+              </button>
+            </div>
+
             <div class="d-flex flex-wrap gap-2">
               <button
                 class="btn btn-primary"
                 type="submit"
-                :disabled="loading || current.saving || !isDirty(current) || conflicts.length > 0">
+                :disabled="loading || current.saving || !isUnsettled(current) || conflicts.length > 0">
                 <span v-if="current.saving" class="spinner-border spinner-border-sm me-1" aria-hidden="true" />
-                Сохранить
+                {{ current.pending.length ? "Сохранить текущий текст" : "Сохранить" }}
               </button>
               <button
                 v-if="isDirty(current) && !current.saving"
@@ -136,7 +147,7 @@
         <section class="card shadow-sm" aria-labelledby="service-content-preview-title">
           <div class="card-header d-flex flex-wrap justify-content-between gap-2">
             <h2 id="service-content-preview-title" class="h6 mb-0">Предпросмотр</h2>
-            <span class="small text-secondary">{{ isDirty(current) ? "Ещё не сохранено" : "Как на сайте" }}</span>
+            <span class="small text-secondary">{{ stateOf(current) || "как на сайте" }}</span>
           </div>
           <div class="preview" lang="sk">
             <p class="preview__title">{{ current.item.name }}</p>
@@ -158,6 +169,7 @@ import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
 import {
   isDirty,
+  isUnsettled,
   openConflicts,
   reconcileRows,
   resetRow,
@@ -190,11 +202,14 @@ const preview = computed(() => {
   };
 });
 
-const hasUnsaved = () => rows.value.some((row) => row.saving || isDirty(row));
+const hasUnsaved = () => rows.value.some((row) => row.saving || isUnsettled(row));
 
 function stateOf(row) {
   if (openConflicts(row).length) {
     return "нужно выбрать текст";
+  }
+  if (row.pending.length) {
+    return "сохранение не подтверждено";
   }
 
   return isDirty(row) ? "не сохранено" : "";
@@ -269,13 +284,26 @@ async function save(row) {
       "warning",
       12000
     );
+  } else if (outcome === "recovered") {
+    pushFlash(
+      `«${row.item.name}»: прошлое сохранение всё-таки прошло. Текст в полях от него отличается — ` +
+        "проверьте его и сохраните ещё раз.",
+      "warning",
+      12000
+    );
   } else if (outcome === "unchanged") {
     pushFlash(`Такой текст уже сохранён: ${row.item.name}`);
-  } else if (outcome === "failed") {
+  } else if (outcome === "failed" || outcome === "unknown") {
     if ([403, 503].includes(response?.status)) {
       showProblem(response);
     }
-    pushFlash("Описание не сохранено. Ваш текст остался в полях.", "danger", 8000);
+    pushFlash(
+      outcome === "unknown"
+        ? "Неизвестно, сохранилось ли описание. Ваш текст остался в полях."
+        : "Описание не сохранено. Ваш текст остался в полях.",
+      "danger",
+      8000
+    );
   }
 }
 
@@ -286,7 +314,9 @@ async function choose(field, choice) {
   document.getElementById(`service-content-${field}`)?.focus();
 }
 
-onBeforeRouteLeave(() => !hasUnsaved() || window.confirm("Есть несохранённые изменения. Уйти и потерять их?"));
+onBeforeRouteLeave(
+  () => !hasUnsaved() || window.confirm("Есть несохранённые или неподтверждённые изменения. Уйти со страницы?")
+);
 
 function warnBeforeUnload(event) {
   if (hasUnsaved()) {

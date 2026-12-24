@@ -159,6 +159,25 @@ class AdminSiteServiceContentTest extends TestCase
         $this->assertSame('Tretí.', SiteServiceContent::query()->sole()->summary);
     }
 
+    public function test_saving_the_current_text_fences_a_timed_out_write_even_when_unchanged(): void
+    {
+        $base = ['summary' => self::DEFAULT_SUMMARY, 'description' => self::DEFAULT_DESCRIPTION];
+
+        // First save can fence an earlier request even if both texts use their defaults.
+        $this->save('hifu', $base)->assertOk()->assertJsonPath('data.lock_version', 1);
+        $this->save('hifu', ['summary' => 'Delayed first write.'])->assertStatus(409);
+
+        // A later save must still advance the version when neither text has changed.
+        $this->save('hifu', [...$base, 'lock_version' => 1])->assertOk()->assertJsonPath('data.lock_version', 2);
+        $this->save('hifu', ['summary' => 'Delayed later write.', 'lock_version' => 1])
+            ->assertStatus(409)
+            ->assertJsonPath('item.lock_version', 2);
+
+        $data = $this->pageData($this->get('/sluzby/hifu-lifting'));
+        $this->assertSame(self::DEFAULT_SUMMARY, $this->publicService($data, 'hifu')['summary']);
+        $this->assertSame(self::DEFAULT_DESCRIPTION, $data['serviceDescription']);
+    }
+
     public function test_after_a_conflict_the_retry_keeps_both_admins_edits(): void
     {
         $this->save('hifu', ['summary' => 'Základ.', 'description' => 'Základný opis.'])->assertOk();

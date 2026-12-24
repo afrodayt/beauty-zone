@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   createRow,
   isDirty,
+  isUnsettled,
   openConflicts,
   reconcile,
   reconcileRows,
@@ -133,10 +134,176 @@ test("an open conflict survives a reload with the same server version", () => {
   assert.equal(row.draft.summary, "Mine S");
 });
 
+// Commits the save, then loses the answer.
+const losingAnswer = (server, error) => async (payload) => {
+  await server.send(payload);
+  throw error;
+};
+
 for (const [name, error] of [
-  ["503", httpError(503, { code: "site_service_contents_unavailable", message: "x" })],
-  ["403", httpError(403, {})],
   ["no answer", new Error("Network Error")],
+  ["a proxy error", httpError(504, "<html>")],
+]) {
+  test(`${name} after a commit: the old text put back is guarded and can be saved`, async () => {
+    const server = fakeServer(item());
+    const rows = [createRow(server.item)];
+    const [row] = rows;
+    row.draft.summary = "Sent S";
+    assert.equal((await saveRow(row, losingAnswer(server, error))).outcome, "unknown");
+
+    row.draft.summary = "Base S";
+    // The draft equals the last known version, but the site already shows the sent text.
+    assert.equal(isDirty(row), false);
+    assert.equal(isUnsettled(row), true);
+
+    reconcileRows(rows, [server.item]);
+
+    // Confirmed: the text put back on purpose is not replaced and is not a conflict with one's own save.
+    assert.equal(row.draft.summary, "Base S");
+    assert.deepEqual(row.pending, []);
+    assert.deepEqual(openConflicts(row), []);
+    assert.equal(isDirty(row), true);
+    assert.equal((await saveRow(row, server.send)).outcome, "saved");
+    assert.equal(server.item.summary, "Base S");
+    assert.equal(isUnsettled(row), false);
+  });
+}
+
+test("saving the old text again without a reload also finds the lost save", async () => {
+  const server = fakeServer(item());
+  const row = createRow(server.item);
+  row.draft.summary = "Sent S";
+  await saveRow(row, losingAnswer(server, new Error("Network Error")));
+  row.draft.summary = "Base S";
+
+  assert.equal((await saveRow(row, server.send)).outcome, "recovered");
+  assert.equal(server.item.summary, "Sent S");
+  assert.equal((await saveRow(row, server.send)).outcome, "saved");
+  assert.equal(server.item.summary, "Base S");
+});
+
+test("cancel and a failed check do not settle an unknown save", async () => {
+  const server = fakeServer(item());
+  const row = createRow(server.item);
+  row.draft.summary = "Sent S";
+  await saveRow(row, losingAnswer(server, new Error("Network Error")));
+
+  resetRow(row);
+  assert.equal(isUnsettled(row), true);
+  await saveRow(row, rejecting(httpError(403, {})));
+  assert.equal(isUnsettled(row), true);
+  assert.deepEqual(
+    reconcileRows([row], []).map((kept) => kept.item.id),
+    ["hifu"]
+  );
+});
+
+test("an equal-version check cannot settle a timed-out request that commits later", async () => {
+  const server = fakeServer(item());
+  const rows = [createRow(server.item)];
+  const [row] = rows;
+  let delayed;
+  row.draft.summary = "Sent S";
+  assert.equal(
+    (
+      await saveRow(row, async (payload) => {
+        delayed = payload;
+        throw new Error("Timeout before commit");
+      })
+    ).outcome,
+    "unknown"
+  );
+
+  row.draft.summary = "Base S";
+  assert.equal(isDirty(row), false);
+  assert.equal(isUnsettled(row), true);
+  reconcileRows(rows, [server.item]);
+  assert.equal(row.item.lock_version, 1);
+  assert.equal(row.pending.length, 1);
+  assert.equal(isUnsettled(row), true);
+
+  await server.send(delayed);
+  assert.equal(server.item.summary, "Sent S");
+  assert.equal(isUnsettled(row), true);
+  reconcileRows(rows, [server.item]);
+  assert.equal(row.draft.summary, "Base S");
+  assert.equal(row.pending.length, 0);
+  assert.deepEqual(openConflicts(row), []);
+  assert.equal(isUnsettled(row), true);
+  assert.equal((await saveRow(row, server.send)).outcome, "saved");
+  assert.equal(server.item.summary, "Base S");
+  assert.equal(isUnsettled(row), false);
+});
+
+test("re-saving the current text can settle an unknown write even before it commits", async () => {
+  const server = fakeServer(item());
+  const row = createRow(server.item);
+  let delayed;
+  row.draft.summary = "Sent S";
+  await saveRow(row, async (payload) => {
+    delayed = payload;
+    throw new Error("Timeout before commit");
+  });
+  resetRow(row);
+  reconcile(row, server.item);
+  assert.equal(isUnsettled(row), true);
+
+  // The explicit retry writes even unchanged text and advances the lock version.
+  assert.equal((await saveRow(row, server.send)).outcome, "saved");
+  assert.equal(server.item.lock_version, 2);
+  assert.equal(isUnsettled(row), false);
+  await assert.rejects(server.send(delayed), (error) => error.response.status === 409);
+  assert.equal(server.item.summary, "Base S");
+});
+
+test("a same-version check followed by a concurrent write still requires a choice", async () => {
+  const server = fakeServer(item());
+  const row = createRow(server.item);
+  row.draft.summary = "Sent S";
+  await saveRow(row, rejecting(new Error("Timeout before commit")));
+  resetRow(row);
+  reconcile(row, server.item);
+  await server.send({ summary: "Theirs S", description: "Base D", lock_version: 1 });
+  assert.equal((await saveRow(row, server.send)).outcome, "conflict");
+  assert.deepEqual(openConflicts(row), ["summary"]);
+  assert.equal(row.draft.summary, "Base S");
+  assert.equal(server.item.summary, "Theirs S");
+});
+
+test("somebody else's edit after a lost save conflicts with the old text put back", async () => {
+  const server = fakeServer(item());
+  const row = createRow(server.item);
+  row.draft.summary = "Sent S";
+  await saveRow(row, losingAnswer(server, new Error("Network Error")));
+  row.draft.summary = "Base S";
+  await server.send({ summary: "Theirs S", description: "Theirs D", lock_version: 2 });
+
+  reconcile(row, server.item);
+
+  assert.deepEqual(openConflicts(row), ["summary"]);
+  assert.deepEqual(row.draft, { summary: "Base S", description: "Theirs D" });
+});
+
+test("after two lost answers either sent text is recognized as one's own", async () => {
+  const server = fakeServer(item());
+  const row = createRow(server.item);
+  row.draft.summary = "First S";
+  await saveRow(row, losingAnswer(server, new Error("Network Error")));
+  row.draft.summary = "Second S";
+  await saveRow(row, rejecting(new Error("Network Error")));
+  row.draft.summary = "Third S";
+
+  reconcile(row, server.item);
+
+  assert.deepEqual(openConflicts(row), []);
+  assert.equal(row.draft.summary, "Third S");
+  assert.equal(isDirty(row), true);
+});
+
+for (const [name, error, outcome] of [
+  ["503", httpError(503, { code: "site_service_contents_unavailable", message: "x" }), "failed"],
+  ["403", httpError(403, {}), "failed"],
+  ["no answer", new Error("Network Error"), "unknown"],
 ]) {
   test(`${name} keeps this draft and the others, and the retry saves`, async () => {
     const server = fakeServer(item());
@@ -144,7 +311,9 @@ for (const [name, error] of [
     rows[0].draft.summary = "Mine S";
     rows[1].draft.description = "Other D";
 
-    assert.equal((await saveRow(rows[0], rejecting(error))).outcome, "failed");
+    assert.equal((await saveRow(rows[0], rejecting(error))).outcome, outcome);
+    // A definite refusal is not an unknown save.
+    assert.equal(rows[0].pending.length, outcome === "unknown" ? 1 : 0);
 
     assert.equal(rows[0].draft.summary, "Mine S");
     assert.equal(rows[0].saving, false);
