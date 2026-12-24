@@ -1,6 +1,7 @@
 // Page data rendered by Laravel (App\Http\Controllers\SiteController) into
 // <script type="application/json" id="bz-page-data">. The catalog comes from
-// config/site_catalog.php; prices are present only on the Cenník page and the order form.
+// config/site_catalog.php; prices are present only on the Cenník page and in the order form,
+// and the service page gets its items in a current promotion.
 
 export function readPageData() {
   const el = document.getElementById("bz-page-data");
@@ -47,6 +48,12 @@ export function orderHref(service, priceId = null) {
 // Every public price is a starting price: "od 45 €" (the amount itself comes formatted from the server).
 export function fromPrice(priceFormatted) {
   return `od\u00A0${priceFormatted}`;
+}
+
+// "2026-12-24" -> "24. 12. 2026" (Slovak format).
+export function formatDate(value) {
+  const [year, month, day] = value.split("-").map(Number);
+  return `${day}. ${month}. ${year}`;
 }
 
 export function servicesById(catalog) {

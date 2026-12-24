@@ -14,12 +14,14 @@ use App\Http\Controllers\Api\Admin\ShopProductController;
 use App\Http\Controllers\Api\Admin\ShopReservationController;
 use App\Http\Controllers\Api\Admin\SiteInquiryController;
 use App\Http\Controllers\Api\Admin\SitePriceController;
+use App\Http\Controllers\Api\Admin\SitePromotionController;
 use App\Http\Controllers\Api\Admin\SiteServiceContentController;
 use App\Http\Controllers\Api\Admin\StatsController;
 use App\Http\Controllers\Api\Admin\UserController;
 use App\Http\Controllers\Api\Admin\VisitController;
 use App\Http\Middleware\EnsureShopTables;
 use App\Http\Middleware\EnsureSitePricesTable;
+use App\Http\Middleware\EnsureSitePromotionsTable;
 use App\Http\Middleware\EnsureSiteServiceContentsTable;
 use Illuminate\Support\Facades\Route;
 
@@ -78,6 +80,19 @@ Route::prefix('admin')->middleware(['web', 'auth'])->name('admin.')->group(funct
         ->only(['index', 'store', 'update'])
         ->parameters(['site-prices' => 'sitePrice'])
         ->middleware(['can:manage-site-prices', EnsureSitePricesTable::class]);
+
+    // Promotions of public price items ("Акции"); admins only, the same gate as the prices.
+    // Shown on the site while they apply. Switched off, never deleted.
+    Route::middleware(['can:manage-site-prices', EnsureSitePromotionsTable::class])->group(function (): void {
+        Route::get('site-promotions', [SitePromotionController::class, 'index'])->name('site-promotions.index');
+        Route::post('site-promotions', [SitePromotionController::class, 'store'])->name('site-promotions.store');
+        Route::patch('site-promotions/{sitePromotion}', [SitePromotionController::class, 'update'])
+            ->name('site-promotions.update');
+        Route::post('site-promotions/{sitePromotion}/disable', [SitePromotionController::class, 'disable'])
+            ->name('site-promotions.disable');
+        Route::post('site-promotions/{sitePromotion}/enable', [SitePromotionController::class, 'enable'])
+            ->name('site-promotions.enable');
+    });
 
     // Public service texts; admins only. The services themselves are fixed by the catalog config.
     Route::middleware(['can:manage-site-service-contents', EnsureSiteServiceContentsTable::class])->group(function (): void {

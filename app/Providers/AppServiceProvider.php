@@ -6,8 +6,10 @@ use App\Enums\UserRole;
 use App\Models\SitePrice;
 use App\Models\SiteServiceContent;
 use App\Models\User;
+use App\Services\Site\PromotionPricing;
 use App\Services\Site\ServiceCatalog;
 use App\Support\ConcurrencyErrorDetector;
+use Carbon\CarbonImmutable;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\Database\ConcurrencyErrorDetector as ConcurrencyErrorDetectorContract;
 use Illuminate\Http\Request;
@@ -38,7 +40,11 @@ class AppServiceProvider extends ServiceProvider
 
             $serviceIds = array_values(array_filter(array_column($config['services'] ?? [], 'id'), 'is_string'));
 
-            return new ServiceCatalog($config, SitePrice::catalogRows($serviceIds));
+            // Active promotions are added here, once for every page; without their table prices stay regular.
+            return new ServiceCatalog($config, app(PromotionPricing::class)->withPromotions(
+                SitePrice::catalogRows($serviceIds),
+                CarbonImmutable::now(),
+            ));
         });
     }
 
@@ -58,7 +64,7 @@ class AppServiceProvider extends ServiceProvider
         // Site inquiries hold client personal data: admins only, checked on the server.
         Gate::define('view-site-inquiries', static fn (User $user): bool => $user->role === UserRole::ADMIN);
 
-        // Public prices are what clients see and confirm in the order form: admins only.
+        // Public prices and their promotions are what clients see and confirm in the order form: admins only.
         Gate::define('manage-site-prices', static fn (User $user): bool => $user->role === UserRole::ADMIN);
 
         // Public service texts: admins only.

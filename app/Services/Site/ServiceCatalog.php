@@ -9,7 +9,9 @@ use InvalidArgumentException;
  * every public page and the order form.
  *
  * Services and categories come from config/site_catalog.php; price items come from the
- * site_prices table, edited in the admin (see AppServiceProvider). Both are validated on construction.
+ * site_prices table with the promotions that apply now, both edited in the admin (see AppServiceProvider).
+ * Everything is validated on construction. A price item's price_cents is what the visitor is offered now:
+ * the promotion price while a promotion applies, otherwise the regular price.
  */
 final class ServiceCatalog
 {
@@ -31,19 +33,34 @@ final class ServiceCatalog
     /** @var array<string, array{id: string, slug: string, name: string, summary: string}> */
     private array $services = [];
 
-    /** @var array<string, list<array{id: string, service_id: string, label: string, price_cents: int, hidden: bool}>> */
+    /** @var array<string, list<array{id: string, service_id: string, label: string, price_cents: int, regular_price_cents: int, promotion_ends_on: ?string, hidden: bool}>> */
     private array $pricesByService = [];
 
     /**
      * @param  array<string, mixed>  $config  services and categories (config/site_catalog.php)
      * @param  list<array<string, mixed>>  $prices  price items in display order:
-     *                                              id, service_id, label, price_cents and optional hidden
+     *                                              id, service_id, label, price_cents (regular), optional hidden
+     *                                              and promotion (price_cents, ends_on) when one applies now
      */
     public function __construct(array $config, array $prices = [])
     {
         $this->loadServices($config['services'] ?? null);
         $this->loadCategories($config['categories'] ?? null);
         $this->loadPrices($prices);
+    }
+
+    /**
+     * The same services with other price items (same shape as in the constructor).
+     *
+     * @param  list<array<string, mixed>>  $prices
+     */
+    public function withPrices(array $prices): self
+    {
+        $catalog = clone $this;
+        $catalog->pricesByService = [];
+        $catalog->loadPrices($prices);
+
+        return $catalog;
     }
 
     /**
@@ -88,23 +105,54 @@ final class ServiceCatalog
      * Public price list (Cenník and the order form), grouped by service in catalog order.
      * Hidden items are left out.
      *
-     * @return list<array{serviceId: string, items: list<array{id: string, label: string, priceCents: int, priceFormatted: string}>}>
+     * @return list<array{serviceId: string, items: list<array<string, mixed>>}>
      */
     public function priceList(): array
     {
         $list = [];
         foreach ($this->services as $serviceId => $service) {
-            $items = array_map(static fn (array $price): array => [
-                'id' => $price['id'],
-                'label' => $price['label'],
-                'priceCents' => $price['price_cents'],
-                'priceFormatted' => self::formatEuroCents($price['price_cents']),
-            ], $this->visiblePrices($serviceId));
-
-            $list[] = ['serviceId' => $serviceId, 'items' => $items];
+            $list[] = ['serviceId' => $serviceId, 'items' => array_map(self::publicPrice(...), $this->visiblePrices($serviceId))];
         }
 
         return $list;
+    }
+
+    /**
+     * Visible items of one service with a promotion that applies now (the service page).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function promotedPrices(string $serviceId): array
+    {
+        return array_values(array_filter(
+            array_map(self::publicPrice(...), $this->visiblePrices($serviceId)),
+            static fn (array $price): bool => isset($price['promotion']),
+        ));
+    }
+
+    /**
+     * A price item as the site gets it. priceCents is the price to show and to confirm; "promotion" (the regular
+     * price and the last day) is present only while a promotion applies.
+     *
+     * @param  array{id: string, service_id: string, label: string, price_cents: int, regular_price_cents: int, promotion_ends_on: ?string, hidden: bool}  $price
+     * @return array{id: string, label: string, priceCents: int, priceFormatted: string, promotion?: array{regularPriceFormatted: string, endsOn: string}}
+     */
+    public static function publicPrice(array $price): array
+    {
+        $public = [
+            'id' => $price['id'],
+            'label' => $price['label'],
+            'priceCents' => $price['price_cents'],
+            'priceFormatted' => self::formatEuroCents($price['price_cents']),
+        ];
+        if ($price['promotion_ends_on'] !== null) {
+            $public['promotion'] = [
+                'regularPriceFormatted' => self::formatEuroCents($price['regular_price_cents']),
+                'endsOn' => $price['promotion_ends_on'],
+            ];
+        }
+
+        return $public;
     }
 
     /**
@@ -132,7 +180,7 @@ final class ServiceCatalog
     /**
      * A price item that is shown in the Cenník and belongs to the given service.
      *
-     * @return array{id: string, service_id: string, label: string, price_cents: int, hidden: bool}|null
+     * @return array{id: string, service_id: string, label: string, price_cents: int, regular_price_cents: int, promotion_ends_on: ?string, hidden: bool}|null
      */
     public function findVisiblePrice(string $serviceId, string $priceId): ?array
     {
@@ -156,7 +204,7 @@ final class ServiceCatalog
     }
 
     /**
-     * @return list<array{id: string, service_id: string, label: string, price_cents: int, hidden: bool}>
+     * @return list<array{id: string, service_id: string, label: string, price_cents: int, regular_price_cents: int, promotion_ends_on: ?string, hidden: bool}>
      */
     private function visiblePrices(string $serviceId): array
     {
@@ -291,11 +339,18 @@ final class ServiceCatalog
                 throw new InvalidArgumentException("Site catalog: {$where}.hidden must be a boolean.");
             }
 
+            $promotion = $price['promotion'] ?? null;
+            if ($promotion !== null && ! PromotionPricing::isApplicable($cents, $promotion['price_cents'])) {
+                throw new InvalidArgumentException("Site catalog: {$where}.promotion must cost more than zero and less than the item.");
+            }
+
             $this->pricesByService[$serviceId][] = [
                 'id' => $id,
                 'service_id' => $serviceId,
                 'label' => $this->requireString($price, 'label', $where),
-                'price_cents' => $cents,
+                'price_cents' => $promotion['price_cents'] ?? $cents,
+                'regular_price_cents' => $cents,
+                'promotion_ends_on' => $promotion['ends_on'] ?? null,
                 'hidden' => $hidden,
             ];
         }

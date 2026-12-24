@@ -12,6 +12,7 @@ import Users from "./pages/Users.vue";
 import SiteInquiries from "./pages/SiteInquiries.vue";
 import OperationalServices from "./pages/OperationalServices.vue";
 import SitePrices from "./pages/SitePrices.vue";
+import SitePromotions from "./pages/SitePromotions.vue";
 import SiteServiceContents from "./pages/SiteServiceContents.vue";
 import SiteServices from "./pages/SiteServices.vue";
 import ShopProducts from "./pages/ShopProducts.vue";
@@ -55,6 +56,13 @@ export function createRouter() {
               { path: "", name: "site-prices", component: SitePrices },
               { path: "descriptions", name: "site-service-contents", component: SiteServiceContents },
             ],
+          },
+          {
+            path: "/promotions",
+            name: "site-promotions",
+            component: SitePromotions,
+            meta: { breadcrumb: "Акции" },
+            beforeEnter: () => (window.__ADMIN_USER__?.role === "ADMIN" ? true : { name: "clients" }),
           },
           {
             path: "/services",

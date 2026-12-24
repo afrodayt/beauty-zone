@@ -77,13 +77,17 @@ class SitePrice extends Model
      * Items of the given catalog services in display order, in the shape ServiceCatalog expects.
      * Rows of a service that was removed from the config are left out instead of breaking the site.
      *
+     * With $lockId only that item is read, and it is locked against admin saves of its price, visibility and
+     * promotions (they all lock the item first) until the caller's transaction ends.
+     *
      * @param  list<string>  $serviceIds
      * @return list<array{id: string, service_id: string, label: string, price_cents: int, hidden: bool}>
      */
-    public static function catalogRows(array $serviceIds): array
+    public static function catalogRows(array $serviceIds, ?string $lockId = null): array
     {
         return self::query()
             ->whereIn('service_id', $serviceIds)
+            ->when($lockId !== null, static fn (Builder $query) => $query->whereKey($lockId)->sharedLock())
             ->ordered()
             ->get(['id', 'service_id', 'label', 'price_cents', 'is_hidden'])
             ->map(static fn (self $price): array => [

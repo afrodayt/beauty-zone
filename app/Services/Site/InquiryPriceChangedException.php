@@ -11,7 +11,7 @@ use RuntimeException;
 final class InquiryPriceChangedException extends RuntimeException
 {
     /**
-     * @param  array{id: string, service_id: string, label: string, price_cents: int}  $price
+     * @param  array{id: string, service_id: string, label: string, price_cents: int, regular_price_cents: int, promotion_ends_on: ?string, hidden: bool}  $price
      */
     public function __construct(public readonly array $price, public readonly bool $labelChanged = false)
     {

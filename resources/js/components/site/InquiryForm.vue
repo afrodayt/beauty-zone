@@ -146,9 +146,13 @@
             @change="onPriceChange">
             <option value="">Bez konkrétnej položky</option>
             <option v-for="item in priceItems" :key="item.id" :value="item.id">
-              {{ item.label }} – {{ fromPrice(item.priceFormatted) }}
+              {{ item.label }} – {{ fromPrice(item.priceFormatted)
+              }}{{ item.promotion ? ` (akcia, bežne ${fromPrice(item.promotion.regularPriceFormatted)})` : "" }}
             </option>
           </select>
+          <p v-if="selectedPrice?.promotion" class="bz-inquiry__promo" aria-live="polite">
+            <PriceAmount :item="selectedPrice" />
+          </p>
           <p :id="hintId('price')" class="bz-field__hint">Nepovinné. Rozsah ošetrenia môžeme dohodnúť aj spolu.</p>
           <p v-if="errors.price" :id="errorId('price')" class="bz-field__error">{{ errors.price }}</p>
         </div>
@@ -232,7 +236,8 @@ import axios from "axios";
 import { computed, nextTick, reactive, ref } from "vue";
 import ClusteredDateCalendar from "./ClusteredDateCalendar.vue";
 
-import { fromPrice } from "./pageData.js";
+import PriceAmount from "./PriceAmount.vue";
+import { formatDate, fromPrice } from "./pageData.js";
 
 const props = defineProps({
   pageData: { type: Object, required: true },
@@ -647,7 +652,13 @@ function applyNewPrice(price, message, body) {
     to: fromPrice(price.priceFormatted),
     labelChanged: item.label !== price.label,
   };
-  Object.assign(item, { label: price.label, priceCents: price.priceCents, priceFormatted: price.priceFormatted });
+  Object.assign(item, {
+    label: price.label,
+    priceCents: price.priceCents,
+    priceFormatted: price.priceFormatted,
+    // A promotion may have started, changed or ended: without one the item shows only its regular price.
+    promotion: price.promotion ?? null,
+  });
   alert.value = { kind: "price", text: message };
 }
 
@@ -677,11 +688,5 @@ function isInquirySummary(value) {
     (value.preferredDate === null ||
       (typeof value.preferredDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.preferredDate)))
   );
-}
-
-// "2026-12-24" -> "24. 12. 2026" (Slovak format).
-function formatDate(value) {
-  const [year, month, day] = value.split("-").map(Number);
-  return `${day}. ${month}. ${year}`;
 }
 </script>

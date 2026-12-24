@@ -60,6 +60,21 @@ class ServiceCatalogTest extends TestCase
         $this->assertNull($catalog->findVisiblePrice('b', 'b-1'));
     }
 
+    public function test_a_promoted_item_costs_the_promotion_price_everywhere(): void
+    {
+        $catalog = $this->catalog($this->validConfig())->withPrices([
+            ['id' => 'a-1', 'service_id' => 'a', 'label' => 'Prvá', 'price_cents' => 1550, 'promotion' => ['price_cents' => 1240, 'ends_on' => '2027-03-28']],
+            ['id' => 'a-2', 'service_id' => 'a', 'label' => 'Druhá', 'price_cents' => 2000],
+        ]);
+
+        $promoted = ['id' => 'a-1', 'label' => 'Prvá', 'priceCents' => 1240, 'priceFormatted' => "12,40\u{00A0}€",
+            'promotion' => ['regularPriceFormatted' => "15,50\u{00A0}€", 'endsOn' => '2027-03-28']];
+        $this->assertSame($promoted, $catalog->priceList()[0]['items'][0]);
+        $this->assertSame([$promoted], $catalog->promotedPrices('a'));
+        $this->assertSame([], $catalog->promotedPrices('b'));
+        $this->assertSame([1240, 1550], [$catalog->findVisiblePrice('a', 'a-1')['price_cents'], $catalog->findVisiblePrice('a', 'a-1')['regular_price_cents']]);
+    }
+
     public function test_it_finds_a_service_by_slug(): void
     {
         $catalog = $this->catalog($this->validConfig());
@@ -149,6 +164,11 @@ class ServiceCatalogTest extends TestCase
         yield 'price above the limit' => [fn (array $c): array => [...$c, 'prices' => [
             ['id' => 'x', 'service_id' => 'a', 'label' => 'X', 'price_cents' => 100_000_000],
         ]]];
+        foreach (['zero' => 0, 'negative' => -1, 'equal' => 100, 'higher' => 101] as $name => $cents) {
+            yield "promotion price {$name}" => [fn (array $c): array => [...$c, 'prices' => [
+                ['id' => 'x', 'service_id' => 'a', 'label' => 'X', 'price_cents' => 100, 'promotion' => ['price_cents' => $cents, 'ends_on' => '2027-03-28']],
+            ]]];
+        }
         yield 'hidden not a boolean' => [fn (array $c): array => [...$c, 'prices' => [
             ['id' => 'x', 'service_id' => 'a', 'label' => 'X', 'price_cents' => 100, 'hidden' => 'yes'],
         ]]];

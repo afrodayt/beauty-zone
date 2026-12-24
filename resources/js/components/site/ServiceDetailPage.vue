@@ -22,6 +22,17 @@
 
       <section class="bz-service__section" aria-labelledby="bz-service-price">
         <h2 id="bz-service-price" class="bz-service__heading">Cena</h2>
+        <ul v-if="promotedPrices.length" class="bz-service__promos" aria-label="Aktuálne akcie">
+          <li v-for="item in promotedPrices" :key="item.id">
+            <span class="bz-service__promo-label">{{ item.label }}</span>
+            <PriceAmount :item="item" />
+            <a class="bz-arrow-link" :href="orderHref(service, item.id)">
+              Objednať
+              <span class="visually-hidden">– {{ item.label }}</span>
+              <span aria-hidden="true">→</span>
+            </a>
+          </li>
+        </ul>
         <p class="bz-service__text">
           {{ service.hasPrices ? "Ceny tejto služby nájdete v cenníku." : "Cenník pre túto službu pripravujeme." }}
         </p>
@@ -36,6 +47,7 @@
 </template>
 
 <script setup>
+import PriceAmount from "./PriceAmount.vue";
 import SiteBreadcrumbs from "./SiteBreadcrumbs.vue";
 import SiteLayout from "./SiteLayout.vue";
 import { orderHref, servicesById, servicesUrl } from "./pageData.js";
@@ -51,6 +63,8 @@ const service = servicesById(catalog).get(props.pageData.serviceId);
 
 // Plain text saved in the admin or the default one; Vue escapes it.
 const description = textParagraphs(props.pageData.serviceDescription);
+
+const promotedPrices = props.pageData.promotedPrices ?? [];
 
 const categoryNames = catalog.categories
   .filter((category) => service.categoryIds.includes(category.id))

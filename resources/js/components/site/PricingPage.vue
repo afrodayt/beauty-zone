@@ -54,7 +54,7 @@
               <tbody role="rowgroup">
                 <tr v-for="item in entry.items" :key="item.id" role="row">
                   <th scope="row" role="rowheader">{{ item.label }}</th>
-                  <td class="bz-price-table__price" role="cell">{{ fromPrice(item.priceFormatted) }}</td>
+                  <td class="bz-price-table__price" role="cell"><PriceAmount :item="item" /></td>
                   <td class="bz-price-table__order" role="cell">
                     <a class="bz-arrow-link" :href="orderHref(entry.service, item.id)">
                       Objednať
@@ -80,9 +80,10 @@
 
 <script setup>
 import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import PriceAmount from "./PriceAmount.vue";
 import SiteBreadcrumbs from "./SiteBreadcrumbs.vue";
 import SiteLayout from "./SiteLayout.vue";
-import { afterPageLoad, currentHashId, fromPrice, orderHref, prefersReducedMotion, servicesById } from "./pageData.js";
+import { afterPageLoad, currentHashId, orderHref, prefersReducedMotion, servicesById } from "./pageData.js";
 
 const props = defineProps({
   pageData: { type: Object, required: true },

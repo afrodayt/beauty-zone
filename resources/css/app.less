@@ -1276,6 +1276,62 @@ html.bz-scroll-lock {
   line-height: 1.5;
 }
 
+/* Regular and promotion price of a Cenník item (PriceAmount.vue). */
+.bz-promo {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  white-space: nowrap;
+}
+
+.bz-promo__badge {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--bz-cta);
+  color: var(--bz-ink);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.bz-promo__regular {
+  color: var(--bz-on-dark-muted);
+}
+
+.bz-promo__price {
+  color: var(--bz-cta);
+  font-weight: 700;
+}
+
+.bz-promo__until {
+  color: var(--bz-on-dark-muted);
+  font-size: 0.85rem;
+}
+
+.bz-service__promos {
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 16px;
+    padding-block: 10px;
+    border-bottom: 1px solid var(--bz-rule);
+  }
+}
+
+.bz-service__promo-label {
+  flex: 1 1 200px;
+  overflow-wrap: anywhere;
+}
+
+.bz-inquiry__promo {
+  margin: 8px 0 0;
+}
+
 .bz-price-table {
   width: 100%;
   margin: 8px 0 4px;
@@ -1375,6 +1431,11 @@ html.bz-scroll-lock {
 
     thead tr {
       padding-top: 0;
+    }
+
+    .bz-promo {
+      flex-direction: column;
+      align-items: flex-end;
     }
 
     // The column head of the order links: kept for screen readers, no room taken.

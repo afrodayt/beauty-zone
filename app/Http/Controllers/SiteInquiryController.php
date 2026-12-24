@@ -43,20 +43,13 @@ class SiteInquiryController extends Controller
         try {
             $result = $inquiries->submit($request->payload());
         } catch (InquiryPriceChangedException $exception) {
-            $price = $exception->price;
-
             return response()->json([
                 'code' => 'price_changed',
                 'message' => $exception->labelChanged
                     ? 'Vybraná položka cenníka sa medzičasom zmenila. Skontrolujte ju a potvrďte odoslanie.'
                     : 'Cena vybranej položky sa medzičasom zmenila. Skontrolujte novú sumu a potvrďte odoslanie.',
                 'labelChanged' => $exception->labelChanged,
-                'price' => [
-                    'id' => $price['id'],
-                    'label' => $price['label'],
-                    'priceCents' => $price['price_cents'],
-                    'priceFormatted' => ServiceCatalog::formatEuroCents($price['price_cents']),
-                ],
+                'price' => ServiceCatalog::publicPrice($exception->price),
             ], 409);
         } catch (InquiryConflictException) {
             return response()->json([

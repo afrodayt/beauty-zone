@@ -4,6 +4,8 @@ namespace App\Services\Site;
 
 use App\Http\Requests\Site\SiteInquiryRequest;
 use App\Models\SiteInquiry;
+use App\Models\SitePrice;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -15,6 +17,8 @@ use Illuminate\Validation\ValidationException;
  * (double click, retry after a timeout) returns the saved request instead of a second row.
  * Service and price are checked against the server catalog; the amount and the item label the
  * visitor saw must match the current ones, otherwise nothing is saved and the current item is returned.
+ * The current amount is the promotion price while a promotion applies: its start, end or change has to be
+ * confirmed like any other price change. The saved amount is a snapshot and never follows later changes.
  *
  * No notification, payment or confirmed appointment is created here.
  */
@@ -30,7 +34,7 @@ final class SiteInquiryService
 
     public const DATE_UNAVAILABLE = 'Tento deň už nie je dostupný. Vyberte, prosím, iný zelený deň alebo nás kontaktujte.';
 
-    public function __construct(private readonly ServiceCatalog $catalog, private readonly ClusteredInquiryAvailability $availability, private readonly InquiryWeekLock $weeks) {}
+    public function __construct(private readonly ServiceCatalog $catalog, private readonly ClusteredInquiryAvailability $availability, private readonly InquiryWeekLock $weeks, private readonly PromotionPricing $pricing) {}
 
     /**
      * @param  array{idempotency_key: string, service_id: string, price_id: ?string, expected_price_cents: ?int, expected_price_label?: ?string, name: string, phone: string, preferred_date: ?string, comment: ?string}  $data
@@ -55,6 +59,9 @@ final class SiteInquiryService
 
         return DB::transaction(function () use ($data, $hash): SiteInquiryResult {
             $this->weeks->lock($data['preferred_date']);
+            // Locked before the first plain read of this transaction: MariaDB with snapshot isolation answers a
+            // locking read of a row changed after such a read with an error instead of waiting for the change.
+            $price = $data['price_id'] === null ? null : $this->currentPrice($data['service_id'], $data['price_id']);
             // Same-week concurrent retry must replay before any fresh capacity rejection.
             $existing = $this->findByKey($data['idempotency_key']);
             if ($existing !== null) {
@@ -67,9 +74,7 @@ final class SiteInquiryService
                 throw ValidationException::withMessages(['service_id' => self::SERVICE_UNAVAILABLE]);
             }
 
-            $price = null;
             if ($data['price_id'] !== null) {
-                $price = $this->catalog->findVisiblePrice($service['id'], $data['price_id']);
                 if ($price === null) {
                     throw ValidationException::withMessages(['price_id' => self::PRICE_UNAVAILABLE]);
                 }
@@ -114,6 +119,31 @@ final class SiteInquiryService
 
             return new SiteInquiryResult($inquiry, replayed: false);
         }, 3);
+    }
+
+    /**
+     * The visible item with its price at this moment. The injected catalog was read when the request came in;
+     * the request may since have waited for the week lock while an admin changed the price or a promotion
+     * started or ended. The item stays locked until the inquiry is saved.
+     *
+     * @return array{id: string, service_id: string, label: string, price_cents: int, regular_price_cents: int, promotion_ends_on: ?string, hidden: bool}|null
+     */
+    private function currentPrice(string $serviceId, string $priceId): ?array
+    {
+        if ($this->catalog->findService($serviceId) === null) {
+            return null;
+        }
+        // Before the site_prices migration the price list is the config one: no locks, no promotions.
+        if (! SitePrice::tableExists()) {
+            return $this->catalog->findVisiblePrice($serviceId, $priceId);
+        }
+
+        $rows = SitePrice::catalogRows([$serviceId], lockId: $priceId);
+
+        // The clock is read after the lock, like in the admin saves.
+        return $this->catalog
+            ->withPrices($this->pricing->withPromotions($rows, CarbonImmutable::now(), lock: true))
+            ->findVisiblePrice($serviceId, $priceId);
     }
 
     /**

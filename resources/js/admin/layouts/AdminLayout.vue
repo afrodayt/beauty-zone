@@ -60,12 +60,13 @@ const logoSrc = "/assets/img/logo.png";
 
 const isAdmin = (window.__ADMIN_USER__ || {}).role === "ADMIN";
 
-// Convenience only: access to inquiries and site prices is enforced by the server.
+// Convenience only: access to inquiries, site prices and promotions is enforced by the server.
 const navItems = [
   ...(isAdmin
     ? [
         { to: "/inquiries", label: "Заявки", icon: "bi-inbox" },
         { to: "/prices", label: "Услуги и цены", icon: "bi-tags" },
+        { to: "/promotions", label: "Акции", icon: "bi-percent" },
         { to: "/services", label: "Справочник услуг", icon: "bi-list-task" },
         { to: "/users", label: "Пользователи", icon: "bi-people-fill" },
 

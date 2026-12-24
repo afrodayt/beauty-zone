@@ -41,6 +41,8 @@ class SiteController extends Controller
                 ...$this->pageData($catalog, 'service'),
                 'serviceId' => $service['id'],
                 'serviceDescription' => SiteServiceContent::descriptionFor($service['id']),
+                // Only items in a promotion now; the whole price list stays on the Cenník.
+                'promotedPrices' => $catalog->promotedPrices($service['id']),
             ],
         ]);
     }
