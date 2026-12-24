@@ -116,6 +116,22 @@ class ClusteredInquiryAvailabilityTest extends TestCase
         $this->postJson('/objednavka', $this->payload('2027-01-18'))->assertUnprocessable()->assertJsonValidationErrors('preferred_date');
     }
 
+    public function test_completed_arrival_still_anchors_current_week_after_appointment_ends(): void
+    {
+        $week = array_fill(0, 7, ['start' => '09:00', 'end' => '12:00']);
+        foreach ([$this->a, $this->b] as $master) {
+            $master->forceFill(['weekly_schedule' => $week])->save();
+        }
+        $this->actingAs($this->admin)->postJson('/api/admin/visits', [
+            ...$this->visit('2027-01-18', $this->a, $this->laser), 'visit_status' => 'ARRIVED',
+        ])->assertOk();
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2027-01-18 10:30:00', 'Europe/Bratislava')->utc());
+        $this->assertSame(['2027-01-18'], $this->dates());
+        // After the same working day closes, choose the nearest future day, not the entire week.
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2027-01-18 12:00:00', 'Europe/Bratislava')->utc());
+        $this->assertSame(['2027-01-19'], $this->dates());
+    }
+
     public function test_fragmented_shared_device_gaps_cannot_fit_contiguous_duration(): void
     {
         $week = array_fill(0, 7, ['start' => '09:00', 'end' => '11:00']);
@@ -145,9 +161,27 @@ class ClusteredInquiryAvailabilityTest extends TestCase
             $master->forceFill(['weekly_schedule' => array_fill(0, 7, ['start' => '02:00', 'end' => '04:00']), 'schedule_exceptions' => []])->save();
         }
         $this->assertSame([], $this->dates('brow-tint-shaping', '2027-03-22')); // missing DST boundary
+        $locksBefore = DB::table('site_inquiry_weeks')->count();
         $result = $this->getJson('/objednavka/dostupnost?service_id=laser-epilation&week=2027-03-29')->assertOk();
         $this->assertSame(['dates', 'week', 'today', 'max_date'], array_keys($result->json()));
-        $this->assertDatabaseCount('site_inquiry_weeks', 1); // GET is read-only
+        $this->assertSame($locksBefore, DB::table('site_inquiry_weeks')->count()); // GET is read-only
+    }
+
+    public function test_additive_week_migration_preserves_existing_inquiries_and_visits_and_seeds_old_week(): void
+    {
+        $this->postJson('/objednavka', $this->payload('2027-01-20'))->assertCreated();
+        $this->actingAs($this->admin)->postJson('/api/admin/visits', [
+            ...$this->visit('2020-01-08', $this->a, $this->brows), 'visit_status' => 'ARRIVED',
+        ])->assertOk();
+        $before = [DB::table('site_inquiries')->orderBy('id')->get()->toArray(), DB::table('visits')->orderBy('id')->get()->toArray()];
+        $migration = require database_path('migrations/2026_12_24_140000_create_site_inquiry_weeks_table.php');
+        // Recreate only the new additive schema, simulating upgrade from the previous tables.
+        $migration->down();
+        $migration->up();
+        $after = [DB::table('site_inquiries')->orderBy('id')->get()->toArray(), DB::table('visits')->orderBy('id')->get()->toArray()];
+        $this->assertSame(json_encode($before), json_encode($after));
+        $this->assertDatabaseHas('site_inquiry_weeks', ['week_start' => '2020-01-06']);
+        $this->assertDatabaseHas('site_inquiry_weeks', ['week_start' => '2027-01-18']);
     }
 
     public function test_null_new_date_rejected_but_legacy_same_key_replayed(): void
@@ -156,7 +190,7 @@ class ClusteredInquiryAvailabilityTest extends TestCase
         $this->postJson('/objednavka', $payload)->assertUnprocessable()->assertJsonValidationErrors('preferred_date');
         $clean = ['idempotency_key' => $payload['idempotency_key'], 'service_id' => 'laser-epilation', 'price_id' => null, 'expected_price_cents' => null, 'name' => $payload['name'], 'phone' => $payload['phone'], 'preferred_date' => null, 'comment' => null];
         DB::table('site_inquiries')->insert(['idempotency_key' => $payload['idempotency_key'], 'request_hash' => \App\Services\Site\SiteInquiryService::requestHash($clean), 'service_id' => 'laser-epilation', 'service_name' => 'Laser', 'name' => $payload['name'], 'phone' => $payload['phone'], 'created_at' => now(), 'updated_at' => now()]);
-        $this->postJson('/objednavka',$payload)->assertOk();
-        $this->assertCount(7,$this->dates());
+        $this->postJson('/objednavka', $payload)->assertOk();
+        $this->assertCount(7, $this->dates());
     }
 }

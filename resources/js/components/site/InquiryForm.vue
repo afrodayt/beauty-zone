@@ -227,6 +227,7 @@
 </template>
 
 <script setup>
+import { clearInquiryAttempt, prepareInquiryAttempt, readInquiryAttempt } from "./inquiryAttempt.js";
 import axios from "axios";
 import { computed, nextTick, reactive, ref } from "vue";
 import ClusteredDateCalendar from "./ClusteredDateCalendar.vue";
@@ -388,70 +389,27 @@ async function focusAlert() {
   }
 }
 
-// One idempotency key per request until it is saved. The server reserves a key only by saving it, so
-// the key is reused after every failure: after a lost answer the request may already be saved, and a
-// later 422/419/429 does not tell either way. The next submit then gets the saved request (200) or,
-// for changed data, 409 idempotency_conflict, never a duplicate. A new key only after 200/201 or
-// that conflict. The key (only the key and its time, no form data) is also kept in sessionStorage,
-// so that it survives a reload of this tab while the request is unresolved. After ATTEMPT_TTL_MS it
-// is no longer reused: a form opened much later is treated as a new request.
-const ATTEMPT_STORAGE = "bz-inquiry-attempt";
-const ATTEMPT_TTL_MS = 30 * 60 * 1000;
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-
-function storedKey() {
-  try {
-    const [key, savedAt] = (window.sessionStorage.getItem(ATTEMPT_STORAGE) ?? "").split("|");
-    const age = Date.now() - Number(savedAt);
-    return UUID_PATTERN.test(key) && age >= 0 && age < ATTEMPT_TTL_MS ? key : null;
-  } catch {
-    return null; // storage blocked: the key lives in memory only
-  }
+// Persist only the opaque UUID, without a lifetime. If storage is unavailable or
+// corrupted, do not risk creating a new duplicate after reload; contact the salon.
+let attemptKey = null;
+try {
+  attemptKey = readInquiryAttempt(window.sessionStorage);
+} catch {
+  // The actual submit checks storage again and displays a contact fallback on failure.
 }
-
-function storeKey(key) {
-  try {
-    window.sessionStorage.setItem(ATTEMPT_STORAGE, `${key}|${Date.now()}`);
-  } catch {
-    // storage blocked: the key lives in memory only
-  }
-}
-
-// Removes the stored key only if it is this form's: an older copy of the page (e.g. restored from
-// the back/forward cache) must not drop the key of a newer unresolved request.
-function forgetKey(key) {
-  try {
-    if (window.sessionStorage.getItem(ATTEMPT_STORAGE)?.split("|")[0] === key) {
-      window.sessionStorage.removeItem(ATTEMPT_STORAGE);
-    }
-  } catch {
-    // storage blocked: nothing stored
-  }
-}
-
-let attemptKey = storedKey();
-// A reload remembers only the idempotency key, not client/contact data. If a day became unavailable
-// the visitor can explicitly re-enter the original date to replay the same key.
 const legacyRetry = ref(!!attemptKey);
 
-// The stored time is renewed on every send, so the 30 minutes count from the last send (a reload right
-// after a lost answer must find the key). A newer attempt's key stored by another copy of the page is not
-// overwritten by an older one.
 function currentAttemptKey() {
-  if (!attemptKey) {
-    attemptKey = newKey();
-    storeKey(attemptKey);
-  } else {
-    const stored = storedKey();
-    if (!stored || stored === attemptKey) {
-      storeKey(attemptKey);
-    }
-  }
+  attemptKey = prepareInquiryAttempt(window.sessionStorage, attemptKey, newKey);
   return attemptKey;
 }
 
 function finishAttempt() {
-  forgetKey(attemptKey);
+  try {
+    clearInquiryAttempt(window.sessionStorage, attemptKey);
+  } catch {
+    // A definitive response can still be displayed. A later POST must re-check storage.
+  }
   attemptKey = null;
   legacyRetry.value = false;
 }
@@ -513,7 +471,17 @@ async function send(refreshSessionOn419 = true) {
     return;
   }
   const body = requestBody();
-  const key = currentAttemptKey();
+  let key;
+  try {
+    key = currentAttemptKey();
+  } catch {
+    alert.value = {
+      kind: "error",
+      text: "Nie je možné bezpečne odoslať žiadosť. Mohla už byť prijatá. Skontrolujte nastavenia prehliadača alebo nás, prosím, kontaktujte telefonicky.",
+    };
+    await focusAlert();
+    return;
+  }
   unresolvedDate.value = { serviceId: body.service_id, date: body.preferred_date || "" };
 
   // The fields get disabled and the message (with its confirm button) goes away below: keep focus

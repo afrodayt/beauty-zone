@@ -36,8 +36,11 @@ final class InquiryWeekLock
         }
         ksort($weeks);
         foreach (array_keys($weeks) as $week) {
-            DB::table('site_inquiry_weeks')->insertOrIgnore(['week_start' => $week]);
-            DB::table('site_inquiry_weeks')->where('week_start', $week)->lockForUpdate()->first();
+            $row = DB::table('site_inquiry_weeks')->where('week_start', $week)->lockForUpdate()->first();
+            if ($row === null) {
+                DB::table('site_inquiry_weeks')->insertOrIgnore(['week_start' => $week]);
+                DB::table('site_inquiry_weeks')->where('week_start', $week)->lockForUpdate()->first();
+            }
         }
     }
 }

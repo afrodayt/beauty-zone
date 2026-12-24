@@ -73,9 +73,12 @@ final class ClusteredInquiryAvailability
             $dayStart = $date->getTimestamp();
             $dayEnd = $date->addDay()->getTimestamp();
             $dayPending = $pending->filter(static fn (SiteInquiry $inquiry): bool => $inquiry->preferred_date?->toDateString() === $day);
-            $dayVisits = $visits->filter(static fn (Visit $visit): bool => $visit->starts_at->getTimestamp() < $dayEnd
-                && $visit->endsAt()->getTimestamp() > max($dayStart, $now->getTimestamp()));
-            if ($dayPending->isNotEmpty() || $dayVisits->isNotEmpty()) {
+            // A completed, noncancelled visit still anchors its day (even after its
+            // occupied interval has ended). Only future/ongoing portions consume capacity.
+            $anchorVisits = $visits->filter(static fn (Visit $visit): bool => $visit->starts_at->getTimestamp() < $dayEnd
+                && $visit->endsAt()->getTimestamp() > $dayStart);
+            $dayVisits = $anchorVisits->filter(static fn (Visit $visit): bool => $visit->endsAt()->getTimestamp() > $now->getTimestamp());
+            if ($dayPending->isNotEmpty() || $anchorVisits->isNotEmpty()) {
                 $anchors[] = $offset;
             }
             if ($date->lt($today) || $date->gt($maxDate)) {

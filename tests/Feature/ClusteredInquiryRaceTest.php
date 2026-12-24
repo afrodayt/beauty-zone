@@ -46,6 +46,8 @@ class ClusteredInquiryRaceTest extends TestCase
         $this->master = User::factory()->create(['role' => UserRole::MASTER]);
         $this->master->forceFill(['weekly_schedule' => array_fill(0, 7, ['start' => '09:00', 'end' => '10:00'])])->save();
         $this->week = InquiryWeekLock::monday(CarbonImmutable::now('Europe/Bratislava')->addWeeks(2));
+        // Force initial-row absence in this disposable database to exercise the dynamic mutex race.
+        DB::table('site_inquiry_weeks')->whereIn('week_start', [$this->week->toDateString(), $this->week->addWeek()->toDateString()])->delete();
     }
 
     protected function tearDown(): void
