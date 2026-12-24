@@ -1,0 +1,162 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Enums\UserRole;
+use App\Models\Client;
+use App\Models\Device;
+use App\Models\Service;
+use App\Models\SiteInquiry;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+class ClusteredInquiryAvailabilityTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const WEEK = '2027-01-18';
+
+    private Service $laser;
+
+    private Service $brows;
+
+    private User $a;
+
+    private User $b;
+
+    private Client $client;
+
+    private User $admin;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2027-01-18 08:00:00', 'Europe/Bratislava')->utc());
+        $device = Device::query()->create(['name' => 'Test laser', 'cost' => 0]);
+        $this->laser = Service::query()->create(['name' => 'Laser', 'code' => 'laser-epilation', 'duration_minutes' => 60, 'base_price' => 20, 'required_device_id' => $device->id]);
+        $this->brows = Service::query()->create(['name' => 'Brows', 'code' => 'brow-tint-shaping', 'duration_minutes' => 60, 'base_price' => 20]);
+        $week = array_fill(0, 7, ['start' => '09:00', 'end' => '10:00']);
+        $this->a = User::factory()->create(['role' => UserRole::MASTER]);
+        $this->b = User::factory()->create(['role' => UserRole::MASTER]);
+        // Real two-master shifts, one laser device.
+        foreach ([$this->a, $this->b] as $master) {
+            $master->forceFill(['weekly_schedule' => $week])->save();
+        }
+        $this->admin = User::factory()->create(['role' => UserRole::ADMIN]);
+        $this->client = Client::query()->create(['full_name' => 'Synthetic test', 'phone' => '+421900000001', 'status' => 'ACTIVE']);
+    }
+
+    private function dates(string $service = 'laser-epilation', string $week = self::WEEK): array
+    {
+        return $this->getJson('/objednavka/dostupnost?'.http_build_query(['service_id' => $service, 'week' => $week]))
+            ->assertOk()->assertJsonStructure(['dates', 'week', 'today', 'max_date'])->json('dates');
+    }
+
+    private function payload(string $day, string $service = 'laser-epilation'): array
+    {
+        return ['idempotency_key' => (string) Str::uuid(), 'service_id' => $service, 'name' => 'Synthetic visitor', 'phone' => '+421900000002', 'preferred_date' => $day];
+    }
+
+    private function visit(string $day, ?User $master, Service $service): array
+    {
+        return ['client_id' => $this->client->id, 'service_id' => $service->id, 'master_id' => $master?->id, 'zone' => 'Test zone', 'starts_at' => $day.'T09:00:00+01:00', 'price' => 20, 'payment_method' => 'CASH', 'visit_status' => 'SCHEDULED'];
+    }
+
+    public function test_first_accepted_request_clusters_week_and_shared_laser_opens_nearest_day(): void
+    {
+        $this->assertSame(['2027-01-18', '2027-01-19', '2027-01-20', '2027-01-21', '2027-01-22', '2027-01-23', '2027-01-24'], $this->dates());
+        $first = $this->payload('2027-01-20');
+        $this->postJson('/objednavka', $first)->assertCreated();
+        $this->assertSame(['2027-01-19', '2027-01-21'], $this->dates()); // one laser, day exhausted
+        $this->assertSame(['2027-01-20'], $this->dates('brow-tint-shaping')); // second master, no shared laser
+        $this->postJson('/objednavka', $this->payload('2027-01-22'))->assertUnprocessable()->assertJsonValidationErrors('preferred_date');
+        $this->postJson('/objednavka', $this->payload('2027-01-20', 'brow-tint-shaping'))->assertCreated();
+        $this->postJson('/objednavka', $first)->assertOk(); // replay even now full
+        $this->assertSame(['2027-01-19', '2027-01-21'], $this->dates('brow-tint-shaping'));
+        $this->assertSame(7, count($this->dates('laser-epilation', '2027-01-25')));
+        $this->assertDatabaseCount('visits', 0); // requests never create real appointments
+    }
+
+    public function test_pending_day_has_priority_and_last_closed_request_releases_it(): void
+    {
+        $first = $this->payload('2027-01-20', 'brow-tint-shaping');
+        $this->postJson('/objednavka', $first)->assertCreated();
+        $this->assertSame(['2027-01-20'], $this->dates('brow-tint-shaping'));
+        $inquiry = SiteInquiry::query()->sole();
+        $this->actingAs($this->admin)->patchJson('/api/admin/site-inquiries/'.$inquiry->id.'/status', ['expected_status' => 'NEW', 'status' => 'CLOSED'])->assertOk();
+        $this->assertCount(7, $this->dates());
+        $this->postJson('/objednavka', $first)->assertOk(); // closed retry does not reopen
+        $this->assertCount(7, $this->dates());
+    }
+
+    public function test_booking_converts_pending_to_actual_once_and_cancellation_releases_capacity(): void
+    {
+        $this->postJson('/objednavka', $this->payload('2027-01-20', 'brow-tint-shaping'))->assertCreated();
+        $inquiry = SiteInquiry::query()->sole();
+        $visit = $this->visit('2027-01-20', $this->a, $this->brows);
+        $id = $this->actingAs($this->admin)->postJson('/api/admin/site-inquiries/'.$inquiry->id.'/visit', $visit)->assertOk()->json('data.id');
+        $this->assertSame(['2027-01-20'], $this->dates('brow-tint-shaping')); // still one master free
+        $this->putJson('/api/admin/visits/'.$id, [...$visit, 'visit_status' => 'CANCELED'])->assertOk();
+        $this->assertCount(7, $this->dates());
+    }
+
+    public function test_manual_visit_anchors_week_and_device_and_qualification_are_respected(): void
+    {
+        $this->actingAs($this->admin)->postJson('/api/admin/visits', $this->visit('2027-01-20', null, $this->laser))->assertOk();
+        $this->assertSame(['2027-01-19', '2027-01-21'], $this->dates());
+        $this->assertSame(['2027-01-20'], $this->dates('brow-tint-shaping'));
+        $this->a->forceFill(['all_services' => false, 'qualified_service_ids' => [$this->laser->id]])->save();
+        $this->b->forceFill(['is_bookable' => false])->save();
+        $this->assertSame([], $this->dates('brow-tint-shaping'));
+        $this->laser->update(['required_device_id' => null]);
+        $this->assertSame([], $this->dates());
+        $this->postJson('/objednavka', $this->payload('2027-01-18'))->assertUnprocessable()->assertJsonValidationErrors('preferred_date');
+    }
+
+    public function test_fragmented_shared_device_gaps_cannot_fit_contiguous_duration(): void
+    {
+        $week = array_fill(0, 7, ['start' => '09:00', 'end' => '11:00']);
+        foreach ([$this->a, $this->b] as $master) {
+            $master->forceFill(['weekly_schedule' => $week])->save();
+        }
+        $this->laser->update(['duration_minutes' => 30]);
+        $this->actingAs($this->admin)->postJson('/api/admin/visits', [...$this->visit('2027-01-20', $this->a, $this->laser), 'starts_at' => '2027-01-20T09:30:00+01:00'])->assertOk();
+        $this->postJson('/api/admin/visits', [...$this->visit('2027-01-20', $this->b, $this->laser), 'starts_at' => '2027-01-20T10:30:00+01:00'])->assertOk();
+        $this->laser->update(['duration_minutes' => 45]);
+        $this->assertSame(['2027-01-19', '2027-01-21'], $this->dates());
+        $this->postJson('/objednavka', $this->payload('2027-01-20'))->assertUnprocessable()->assertJsonValidationErrors('preferred_date');
+    }
+
+    public function test_exceptions_today_future_only_dst_and_read_response_no_personal_data(): void
+    {
+        $this->postJson('/objednavka', $this->payload('2027-01-20', 'brow-tint-shaping'))->assertCreated();
+        $exceptions = [['from' => '2027-01-20', 'to' => '2027-01-20', 'type' => 'closed']];
+        foreach ([$this->a, $this->b] as $master) {
+            $master->forceFill(['schedule_exceptions' => $exceptions])->save();
+        }
+        $this->assertSame(['2027-01-19', '2027-01-21'], $this->dates('brow-tint-shaping'));
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2027-01-18 09:01:00', 'Europe/Bratislava')->utc());
+        $this->assertNotContains('2027-01-18', $this->dates('brow-tint-shaping'));
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2027-03-28 00:00:00', 'Europe/Bratislava')->utc());
+        foreach ([$this->a, $this->b] as $master) {
+            $master->forceFill(['weekly_schedule' => array_fill(0, 7, ['start' => '02:00', 'end' => '04:00']), 'schedule_exceptions' => []])->save();
+        }
+        $this->assertSame([], $this->dates('brow-tint-shaping', '2027-03-22')); // missing DST boundary
+        $result = $this->getJson('/objednavka/dostupnost?service_id=laser-epilation&week=2027-03-29')->assertOk();
+        $this->assertSame(['dates', 'week', 'today', 'max_date'], array_keys($result->json()));
+        $this->assertDatabaseCount('site_inquiry_weeks', 1); // GET is read-only
+    }
+
+    public function test_null_new_date_rejected_but_legacy_same_key_replayed(): void
+    {
+        $payload = [...$this->payload('2027-01-20'), 'preferred_date' => null];
+        $this->postJson('/objednavka', $payload)->assertUnprocessable()->assertJsonValidationErrors('preferred_date');
+        $clean = ['idempotency_key' => $payload['idempotency_key'], 'service_id' => 'laser-epilation', 'price_id' => null, 'expected_price_cents' => null, 'name' => $payload['name'], 'phone' => $payload['phone'], 'preferred_date' => null, 'comment' => null];
+        DB::table('site_inquiries')->insert(['idempotency_key' => $payload['idempotency_key'], 'request_hash' => \App\Services\Site\SiteInquiryService::requestHash($clean), 'service_id' => 'laser-epilation', 'service_name' => 'Laser', 'name' => $payload['name'], 'phone' => $payload['phone'], 'created_at' => now(), 'updated_at' => now()]);
+        $this->postJson('/objednavka',$payload)->assertOk();
+        $this->assertCount(7,$this->dates());
+    }
+}

@@ -94,6 +94,29 @@ class MasterScheduleService
         }
     }
 
+    /**
+     * Internal civil-day availability, not public slots. The fallback applies only to
+     * unrestricted days; explicit weekly hours and dated exceptions always win.
+     *
+     * @return array{0: int, 1: int}|null UTC epoch boundaries
+     */
+    public function inquiryWindow(User $master, CarbonImmutable $date, string $fallbackStart, string $fallbackEnd): ?array
+    {
+        $rule = $this->ruleForDate($master, $date) ?? ['start' => $fallbackStart, 'end' => $fallbackEnd];
+        if ($rule === []) {
+            return null;
+        }
+        $pattern = '/\A(?:[01][0-9]|2[0-3]):[0-5][0-9]\z/';
+        if (! preg_match($pattern, $rule['start']) || ! preg_match($pattern, $rule['end'])) {
+            return null;
+        }
+        $start = $this->uniqueWallTime($date->toDateString(), $rule['start']);
+        $end = $this->uniqueWallTime($date->toDateString(), $rule['end']);
+
+        return $start !== null && $end !== null && $start->lt($end)
+            ? [$start->getTimestamp(), $end->getTimestamp()] : null;
+    }
+
     /** @return array{start: string, end: string}|array{}|null */
     private function ruleForDate(User $master, CarbonImmutable $date): ?array
     {

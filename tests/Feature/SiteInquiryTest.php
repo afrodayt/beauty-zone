@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Concerns\UsesPublicInquiryCapacity;
 use Tests\Concerns\UsesSitePrices;
 use Tests\TestCase;
 
@@ -18,6 +19,7 @@ use Tests\TestCase;
 class SiteInquiryTest extends TestCase
 {
     use RefreshDatabase;
+    use UsesPublicInquiryCapacity;
     use UsesSitePrices;
 
     protected function setUp(): void
@@ -25,6 +27,7 @@ class SiteInquiryTest extends TestCase
         parent::setUp();
 
         $this->withoutVite();
+        $this->usePublicInquiryCapacity();
         $this->usePrices([
             ['id' => 'test-hifu-face', 'service_id' => 'hifu', 'label' => 'Testovacia položka', 'price_cents' => 12050],
             ['id' => 'test-hifu-hidden', 'service_id' => 'hifu', 'label' => 'Skrytá položka', 'price_cents' => 5000, 'hidden' => true],
@@ -256,6 +259,7 @@ class SiteInquiryTest extends TestCase
     public function test_a_repeated_attempt_is_answered_after_the_preferred_date_has_passed(): void
     {
         $today = CarbonImmutable::today('Europe/Bratislava');
+        $this->travelTo($today->setTime(9, 0)->utc());
         $payload = $this->payload(['preferred_date' => $today->toDateString()]);
         $this->postJson('/objednavka', $payload)->assertCreated();
 
@@ -383,7 +387,7 @@ class SiteInquiryTest extends TestCase
             'expected_price_cents' => 12050,
             'name' => 'Testovacie Meno',
             'phone' => '+421 900 000 001',
-            'preferred_date' => null,
+            'preferred_date' => \Carbon\CarbonImmutable::today('Europe/Bratislava')->addDay()->toDateString(),
             'comment' => null,
             ...$overrides,
         ];

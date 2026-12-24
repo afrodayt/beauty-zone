@@ -8,6 +8,7 @@ use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
+use Tests\Concerns\UsesPublicInquiryCapacity;
 use Tests\Concerns\UsesSitePrices;
 use Tests\TestCase;
 
@@ -17,6 +18,7 @@ use Tests\TestCase;
 class AdminSiteInquiryTest extends TestCase
 {
     use RefreshDatabase;
+    use UsesPublicInquiryCapacity;
     use UsesSitePrices;
 
     private const URL = '/api/admin/site-inquiries';
@@ -26,6 +28,7 @@ class AdminSiteInquiryTest extends TestCase
         parent::setUp();
 
         $this->withoutVite();
+        $this->usePublicInquiryCapacity();
         $this->usePrices([
             ['id' => 'test-hifu-face', 'service_id' => 'hifu', 'label' => 'Testovacia položka', 'price_cents' => 12050],
         ]);
