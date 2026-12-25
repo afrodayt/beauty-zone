@@ -3,11 +3,12 @@
     <header class="sticky-top">
       <nav class="navbar navbar-expand-lg navbar-dark bg-dark shadow-sm">
         <div class="container-fluid">
-          <RouterLink class="navbar-brand d-flex align-items-center gap-2" to="/clients">
+          <RouterLink class="navbar-brand d-flex align-items-center gap-2" to="/clients" @click="closeMenu">
             <img :src="logoSrc" alt="Логотип" class="brand-logo" />
             <strong>Beauté Zone</strong>
           </RouterLink>
           <button
+            ref="togglerRef"
             class="navbar-toggler"
             type="button"
             data-bs-toggle="collapse"
@@ -17,14 +18,15 @@
             aria-label="Переключить навигацию">
             <span class="navbar-toggler-icon" />
           </button>
-          <div id="adminNavbar" class="collapse navbar-collapse">
+          <div id="adminNavbar" ref="menuRef" class="collapse navbar-collapse">
             <div class="navbar-nav flex-wrap me-auto">
               <RouterLink
                 v-for="item in navItems"
                 :key="item.to"
                 class="nav-link admin-nav-link me-1"
                 :to="item.to"
-                active-class="active">
+                active-class="active"
+                @click="closeMenu">
                 <i class="bi me-1" :class="item.icon" />
                 {{ item.label }}
               </RouterLink>
@@ -52,9 +54,12 @@
 </template>
 
 <script setup>
-import { computed } from "vue";
+import { Collapse } from "bootstrap";
+import { computed, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import BreadcrumbsBar from "../components/BreadcrumbsBar.vue";
 import FlashNotifications from "../components/FlashNotifications.vue";
+import { closeMobileMenu } from "../utils/mobileMenu";
 
 const logoSrc = "/assets/img/logo.png";
 
@@ -90,6 +95,17 @@ const userDisplayName = computed(() => {
   return user.email ? `${name} | ${user.email}` : name;
 });
 
+const route = useRoute();
+const menuRef = ref(null);
+const togglerRef = ref(null);
+
+function closeMenu() {
+  closeMobileMenu(menuRef.value, togglerRef.value, Collapse.getInstance(menuRef.value));
+}
+
+// Links close the menu on click (also for the current page); this covers "back" and redirects.
+watch(() => route.path, closeMenu);
+
 async function logout() {
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute("content");
 
@@ -113,6 +129,15 @@ async function logout() {
   width: 28px;
   height: 28px;
   object-fit: contain;
+}
+
+/* A menu left open before switching to desktop must not blink when it is closed there. */
+@media (min-width: 992px) {
+  .navbar-collapse.collapsing {
+    height: auto !important;
+    overflow: visible;
+    transition: none;
+  }
 }
 
 .admin-nav-link {
