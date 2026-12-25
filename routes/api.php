@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\Admin\CalendarController;
 use App\Http\Controllers\Api\Admin\ClientController;
 use App\Http\Controllers\Api\Admin\ClientPackageController;
+use App\Http\Controllers\Api\Admin\DashboardController;
 use App\Http\Controllers\Api\Admin\DeviceController;
 use App\Http\Controllers\Api\Admin\ExpenseController;
 use App\Http\Controllers\Api\Admin\FinanceController;
@@ -29,6 +30,8 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('admin')->middleware(['web', 'auth'])->name('admin.')->group(function (): void {
     Route::get('meta', [MetaController::class, 'index'])->name('meta.index');
+
+    Route::get('dashboard', [DashboardController::class, 'index'])->name('dashboard.index');
 
     Route::get('calendar', [CalendarController::class, 'index'])->name('calendar.index');
     Route::post('calendar/quick-visit', [CalendarController::class, 'quickStore'])->name('calendar.quick-visit');

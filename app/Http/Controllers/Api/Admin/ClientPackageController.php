@@ -48,7 +48,7 @@ class ClientPackageController extends Controller
         $filters = $request->validate([
             'client_id' => [$required, 'integer', 'min:1'],
             'service_id' => [$required, 'integer', 'min:1'],
-            'state' => ['nullable', Rule::in([...PackageStatus::values(), ClientPackage::STATE_EXPIRES_SOON])],
+            'state' => ['nullable', Rule::in([...PackageStatus::values(), ClientPackage::STATE_EXPIRES_SOON, ClientPackage::STATE_USED_UNPAID])],
         ]);
         $search = trim((string) $request->string('search'));
 

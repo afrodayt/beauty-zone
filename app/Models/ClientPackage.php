@@ -21,6 +21,9 @@ class ClientPackage extends Model
 
     public const STATE_EXPIRES_SOON = 'EXPIRES_SOON';
 
+    /** Only a list filter: paymentState() is UNPAID, some procedures are used and the package is not canceled. */
+    public const STATE_USED_UNPAID = 'USED_UNPAID';
+
     /**
      * @var list<string>
      */
@@ -75,7 +78,7 @@ class ClientPackage extends Model
     }
 
     /**
-     * The same rules as currentStatus() and expiresSoon(), for lists.
+     * The same rules as currentStatus(), expiresSoon() and paymentState(), for lists.
      */
     public function scopeInState(Builder $query, string $state): void
     {
@@ -87,6 +90,9 @@ class ClientPackage extends Model
                 ->where(static fn (Builder $term) => $term->whereNull('expires_at')->orWhere('expires_at', '>=', $now)),
             self::STATE_EXPIRES_SOON => $query->where('status', $active)->where('remaining_procedures', '>', 0)
                 ->whereBetween('expires_at', [$now, $now->copy()->addDays(self::EXPIRES_SOON_DAYS)]),
+            self::STATE_USED_UNPAID => $query->where('status', '!=', PackageStatus::CANCELED->value)
+                ->whereNotNull('purchased_on')->where('purchased_amount', '>', 0)->whereDoesntHave('payment')
+                ->whereColumn('remaining_procedures', '<', 'total_procedures'),
             PackageStatus::EXPIRED->value => $query->where(static fn (Builder $any) => $any->where('status', $state)
                 ->orWhere(static fn (Builder $late) => $late->where('status', $active)
                     ->where('remaining_procedures', '>', 0)->where('expires_at', '<', $now))),
