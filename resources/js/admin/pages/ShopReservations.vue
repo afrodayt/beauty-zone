@@ -175,6 +175,7 @@
 
 <script setup>
 import { onMounted, ref } from "vue";
+import { useRoute } from "vue-router";
 import BaseModal from "../components/BaseModal.vue";
 import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
@@ -188,7 +189,9 @@ const statuses = {
 
 const items = ref([]);
 const meta = ref({ current_page: 1, last_page: 1 });
-const status = ref("");
+// A link may open the list already filtered: /reservations?status=PENDING.
+const linkedStatus = useRoute().query.status;
+const status = ref(Object.keys(statuses).includes(linkedStatus) ? linkedStatus : "");
 const loading = ref(false);
 const loaded = ref(false);
 const error = ref("");

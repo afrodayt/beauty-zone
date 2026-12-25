@@ -8,6 +8,7 @@ import Packages from "./pages/Packages.vue";
 import Devices from "./pages/Devices.vue";
 import Stats from "./pages/Stats.vue";
 import Finance from "./pages/Finance.vue";
+import Today from "./pages/Today.vue";
 import Users from "./pages/Users.vue";
 import SiteInquiries from "./pages/SiteInquiries.vue";
 import OperationalServices from "./pages/OperationalServices.vue";
@@ -28,6 +29,7 @@ export function createRouter() {
         component: AdminLayout,
         children: [
           { path: "", redirect: "/clients" },
+          { path: "/today", name: "today", component: Today, meta: { breadcrumb: "Сегодня" } },
           { path: "/clients", name: "clients", component: ClientsList, meta: { breadcrumb: "Клиенты" } },
           { path: "/clients/:id", name: "client-show", component: ClientShow, meta: { breadcrumb: "Клиент" } },
           { path: "/visits/new", name: "visit-create", component: VisitForm, meta: { breadcrumb: "Новый визит" } },

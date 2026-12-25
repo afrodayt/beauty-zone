@@ -132,6 +132,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { useRoute } from "vue-router";
 import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
 import { formatInquiryDate, INQUIRY_STATUSES, inquiryPrice, inquiryStatus } from "../services/inquiries";
@@ -143,7 +144,9 @@ const REFRESH_MS = 15000;
 
 const items = ref([]);
 const meta = ref({ current_page: 1, last_page: 1, total: 0 });
-const statusFilter = ref("");
+// A link may open the list already filtered: /inquiries?status=NEW.
+const linkedStatus = useRoute().query.status;
+const statusFilter = ref(INQUIRY_STATUSES.some(({ value }) => value === linkedStatus) ? linkedStatus : "");
 const savingId = ref(null);
 const loading = ref(false);
 const loaded = ref(false);

@@ -30,7 +30,7 @@
               <label class="form-label" for="packages-state">Состояние</label>
               <select id="packages-state" v-model="filters.state" class="form-select" @change="loadPackages(1)">
                 <option value="">Все</option>
-                <option v-for="(state, value) in PACKAGE_STATES" :key="value" :value="value">{{ state.label }}</option>
+                <option v-for="(label, value) in stateFilters" :key="value" :value="value">{{ label }}</option>
               </select>
             </div>
             <div class="col-md-4 d-flex gap-2">
@@ -146,6 +146,7 @@
 
 <script setup>
 import { onMounted, reactive, ref } from "vue";
+import { useRoute } from "vue-router";
 import ClientPackageList from "../components/ClientPackageList.vue";
 import PackageAssignModal from "../components/PackageAssignModal.vue";
 import PackageEditModal from "../components/PackageEditModal.vue";
@@ -165,7 +166,13 @@ const paymentModal = ref(null);
 const isAdmin = window.__ADMIN_USER__?.role === "ADMIN";
 
 const services = ref([]);
-const filters = reactive({ search: "", state: "" });
+const stateFilters = {
+  ...Object.fromEntries(Object.entries(PACKAGE_STATES).map(([value, state]) => [value, state.label])),
+  USED_UNPAID: "Использован, не оплачен",
+};
+// A link may open the list already filtered: /packages?state=EXPIRES_SOON.
+const linkedState = useRoute().query.state;
+const filters = reactive({ search: "", state: Object.keys(stateFilters).includes(linkedState) ? linkedState : "" });
 const templateActive = ref("");
 const toggling = ref(false);
 const packages = reactive(emptyList());

@@ -67,6 +67,7 @@ const isAdmin = (window.__ADMIN_USER__ || {}).role === "ADMIN";
 
 // Convenience only: access to inquiries, site prices and promotions is enforced by the server.
 const navItems = [
+  { to: "/today", label: "Сегодня", icon: "bi-sun" },
   ...(isAdmin
     ? [
         { to: "/inquiries", label: "Заявки", icon: "bi-inbox" },
