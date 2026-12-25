@@ -9,6 +9,12 @@ export function closeMobileMenu(menu, toggler, collapse) {
     toggler.focus();
   }
 
+  // Tab must not enter the links while they are disappearing. On desktop (no toggler) the menu stays visible and usable.
+  if (toggler.getClientRects().length) {
+    menu.inert = true;
+    menu.addEventListener("hidden.bs.collapse", () => (menu.inert = false), { once: true });
+  }
+
   // Bootstrap ignores hide() while the menu is still opening.
   if (menu.classList.contains("collapsing")) {
     menu.addEventListener("shown.bs.collapse", () => collapse.hide(), { once: true });

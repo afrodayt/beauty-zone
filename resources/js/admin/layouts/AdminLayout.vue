@@ -103,8 +103,8 @@ function closeMenu() {
   closeMobileMenu(menuRef.value, togglerRef.value, Collapse.getInstance(menuRef.value));
 }
 
-// Links close the menu on click (also for the current page); this covers "back" and redirects.
-watch(() => route.path, closeMenu);
+// Links close the menu on click (also for the current page); this covers "back" (also query only) and redirects.
+watch(() => route.fullPath, closeMenu);
 
 async function logout() {
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute("content");
