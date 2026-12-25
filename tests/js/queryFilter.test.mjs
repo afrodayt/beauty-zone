@@ -9,7 +9,7 @@ const page = { render: () => null };
 async function open(address) {
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: ["/list", "/other"].map((path) => ({ path, component: page })),
+    routes: ["list", "other"].map((name) => ({ path: `/${name}`, name, component: page })),
   });
   await router.push(address);
   const app = createSSRApp(page).use(router);
@@ -73,5 +73,24 @@ test("leaving for another page loads nothing", async () => {
   await router.push("/other?status=DONE");
   await settle();
   assert.deepEqual([filter.value.value, loads], ["NEW", []]);
+  stop();
+});
+
+test("the same page with a slash at the end of its address follows the menu, back/forward and a reset", async () => {
+  const { router, filter, loads, settle, url, stop } = await open("/list/?status=NEW");
+  assert.equal(filter.value.value, "NEW");
+  await router.push("/list");
+  router.back();
+  await settle();
+  assert.deepEqual([url(), loads], ["/list/?status=NEW", ["", "NEW"]]);
+  filter.set("");
+  await settle();
+  assert.deepEqual([url(), filter.value.value, loads], ["/list", "", ["", "NEW", ""]]);
+  await router.push("/list/?status=DONE");
+  await settle();
+  assert.deepEqual([filter.value.value, loads.length], ["DONE", 4]);
+  await router.push("/other/?status=NEW");
+  await settle();
+  assert.deepEqual([filter.value.value, loads.length], ["DONE", 4]);
   stop();
 });
