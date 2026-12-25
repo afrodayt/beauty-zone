@@ -58,6 +58,23 @@ class Visit extends Model
         return $this->starts_at->toImmutable()->addMinutes($this->duration_minutes);
     }
 
+    /** Settled by a package: shown in the accrued value, never charged to the client's balance. */
+    public const COVERED_SQL = 'EXISTS (SELECT 1 FROM package_redemptions
+        WHERE package_redemptions.visit_id = visits.id AND package_redemptions.covers_charge = 1)';
+
+    /**
+     * Everything an edit form shows and the deduction in force. A form opened before another edit has another value.
+     */
+    public function revision(): string
+    {
+        return hash('sha256', json_encode([
+            $this->id, $this->client_id, $this->service_id, $this->duration_minutes, $this->device_id, $this->master_id,
+            $this->client_package_id, $this->zone, $this->starts_at?->toIso8601String(), number_format((float) $this->price, 2, '.', ''),
+            $this->payment_method->value, $this->visit_status->value, $this->master_comment, (bool) $this->deduct_from_package,
+            $this->packageRedemption?->id, $this->packageRedemption?->covers_charge, (int) $this->package_changes,
+        ], JSON_THROW_ON_ERROR));
+    }
+
     public function client(): BelongsTo
     {
         return $this->belongsTo(Client::class)->withTrashed();
@@ -80,7 +97,8 @@ class Visit extends Model
 
     public function clientPackage(): BelongsTo
     {
-        return $this->belongsTo(ClientPackage::class);
+        // An old visit keeps its package also after that package was deleted.
+        return $this->belongsTo(ClientPackage::class)->withTrashed();
     }
 
     public function packageRedemption(): HasOne

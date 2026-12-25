@@ -64,6 +64,7 @@ class FinanceService
                     'service_id',
                     DB::raw('COUNT(*) as visits_count'),
                     DB::raw('SUM(price) as revenue'),
+                    DB::raw('SUM(CASE WHEN '.Visit::COVERED_SQL.' THEN price ELSE 0 END) as package_value'),
                 ])
                 ->where('visit_status', VisitStatus::ARRIVED->value)
                 ->where('starts_at', '>=', $period->startUtc())->where('starts_at', '<', $period->endUtc())
@@ -80,6 +81,7 @@ class FinanceService
                     'master_id',
                     DB::raw('COUNT(*) as visits_count'),
                     DB::raw('SUM(price) as revenue'),
+                    DB::raw('SUM(CASE WHEN '.Visit::COVERED_SQL.' THEN price ELSE 0 END) as package_value'),
                 ])
                 ->where('visit_status', VisitStatus::ARRIVED->value)
                 ->where('starts_at', '>=', $period->startUtc())->where('starts_at', '<', $period->endUtc())
@@ -95,7 +97,9 @@ class FinanceService
                 ->select([
                     'client_id',
                     DB::raw('COUNT(*) as visits_count'),
-                    DB::raw('SUM(price) as charges'),
+                    // Charged to the balance: without the visits settled by a package.
+                    DB::raw('SUM(CASE WHEN '.Visit::COVERED_SQL.' THEN 0 ELSE price END) as charges'),
+                    DB::raw('SUM(CASE WHEN '.Visit::COVERED_SQL.' THEN price ELSE 0 END) as package_value'),
                 ])
                 ->where('visit_status', VisitStatus::ARRIVED->value)
                 ->where('starts_at', '>=', $period->startUtc())->where('starts_at', '<', $period->endUtc())
@@ -128,6 +132,7 @@ class FinanceService
                     'color' => $visit->service?->color,
                     'visits_count' => (int) $visit->visits_count,
                     'revenue' => round((float) $visit->revenue, 2),
+                    'package_value' => round((float) $visit->package_value, 2),
                 ];
             }),
             'masters' => $masters->map(function (Visit $visit): array {
@@ -136,6 +141,7 @@ class FinanceService
                     'master_name' => $visit->master?->name,
                     'visits_count' => (int) $visit->visits_count,
                     'revenue' => round((float) $visit->revenue, 2),
+                    'package_value' => round((float) $visit->package_value, 2),
                 ];
             }),
             'clients' => $clients->map(function (Visit $visit) use ($period): array {
@@ -145,6 +151,7 @@ class FinanceService
                     'phone' => $visit->client?->phone,
                     'visits_count' => (int) $visit->visits_count,
                     'charges' => round((float) $visit->charges, 2),
+                    'package_value' => round((float) $visit->package_value, 2),
                     'payments' => $this->clientPaymentsInPeriod((int) $visit->client_id, $period),
                 ];
             }),
@@ -152,12 +159,17 @@ class FinanceService
         ];
     }
 
+    /**
+     * Money for ordinary visits. A package payment is spent on its package, and a visit settled by that package is
+     * not charged, so neither changes the balance. Rows without these marks (all the old ones) count as before.
+     */
     public function clientBalance(int $clientId): float
     {
-        $payments = (float) Payment::query()->where('client_id', $clientId)->sum('amount');
+        $payments = (float) Payment::query()->where('client_id', $clientId)->whereNull('client_package_id')->sum('amount');
         $charges = (float) Visit::query()
             ->where('client_id', $clientId)
             ->where('visit_status', VisitStatus::ARRIVED->value)
+            ->whereRaw('NOT '.Visit::COVERED_SQL)
             ->sum('price');
 
         return round($payments - $charges, 2);
@@ -165,7 +177,7 @@ class FinanceService
 
     private function clientPaymentsInPeriod(int $clientId, FinancePeriod $period): float
     {
-        return round((float) Payment::query()
+        return round((float) Payment::query()->visibleToUser()
             ->where('client_id', $clientId)
             ->where('paid_at', '>=', $period->startUtc())->where('paid_at', '<', $period->endUtc())
             ->sum('amount'), 2);

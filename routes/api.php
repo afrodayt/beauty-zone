@@ -48,9 +48,11 @@ Route::prefix('admin')->middleware(['web', 'auth'])->name('admin.')->group(funct
     Route::apiResource('devices', DeviceController::class);
     Route::apiResource('visits', VisitController::class);
     Route::apiResource('package-templates', PackageTemplateController::class)
-        ->parameters(['package-templates' => 'packageTemplate']);
+        ->parameters(['package-templates' => 'packageTemplate'])
+        ->middleware('can:manage-packages');
     Route::apiResource('client-packages', ClientPackageController::class)
-        ->parameters(['client-packages' => 'clientPackage']);
+        ->parameters(['client-packages' => 'clientPackage'])
+        ->middlewareFor(['store', 'show', 'update', 'destroy'], 'can:manage-packages');
     Route::apiResource('payments', PaymentController::class);
     Route::apiResource('expenses', ExpenseController::class);
     // Never let a MASTER enumerate accounts or create a privileged account.

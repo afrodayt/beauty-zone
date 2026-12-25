@@ -145,11 +145,14 @@
               <div v-if="inquiry && draft.price !== null" class="form-text">
                 Перенесена цена, которую клиент подтвердил в заявке, в том числе акционная. Её можно изменить.
               </div>
+              <div v-if="deducting && !keptOldDeduction" class="form-text">
+                Стоимость услуги для отчётов. С баланса клиента не спишется.
+              </div>
             </div>
             <div class="col-md-3">
               <label class="form-label">Метод оплаты</label>
-              <select v-model="form.payment_method" class="form-select" required>
-                <option v-for="method in meta.enums.payment_methods" :key="method" :value="method">
+              <select v-model="form.payment_method" class="form-select" required :disabled="deducting">
+                <option v-for="method in paymentMethods" :key="method" :value="method">
                   {{ enumLabel(method) }}
                 </option>
               </select>
@@ -166,21 +169,39 @@
               <label class="form-label">Комментарий мастера</label>
               <input v-model="form.master_comment" type="text" class="form-control" />
             </div>
-            <div class="col-12 form-check">
+            <div v-if="canDeduct" class="col-12 form-check">
               <input id="deduct" v-model="form.deduct_from_package" class="form-check-input" type="checkbox" />
-              <label class="form-check-label" for="deduct">Списывать из пакета</label>
+              <label class="form-check-label" for="deduct">Списать процедуру из пакета</label>
             </div>
-            <div class="col-md-6" v-if="form.deduct_from_package">
+            <div class="col-md-6" v-if="deducting">
               <label class="form-label">Пакет клиента</label>
-              <select v-model.number="form.client_package_id" class="form-select">
+              <select v-model.number="form.client_package_id" class="form-select" required>
                 <option value="">Выберите пакет</option>
+                <option v-if="chargedPackage" :value="chargedPackage.id">
+                  {{ chargedPackage.name }} (уже списан этим визитом)
+                </option>
                 <option v-for="item in filteredPackages" :key="item.id" :value="item.id">
-                  {{ item.name }} ({{ item.remaining_procedures }} осталось)
+                  {{ packageOption(item) }}
                 </option>
               </select>
+              <div v-if="packageHint" class="form-text">{{ packageHint }}</div>
+            </div>
+            <div v-if="willReturn" class="col-12">
+              <div class="alert alert-warning py-2 mb-0">
+                При сохранении процедура вернётся в пакет. Списание и возврат останутся в истории, деньги не
+                возвращаются.
+              </div>
+            </div>
+            <div v-if="conflict" class="col-12">
+              <div class="alert alert-danger mb-0" role="alert" data-test="conflict">
+                {{ conflict }}
+                <button type="button" class="btn btn-sm btn-outline-danger d-block mt-2" @click="loadVisit">
+                  Открыть актуальный визит
+                </button>
+              </div>
             </div>
             <div class="col-12 d-flex gap-2">
-              <button class="btn btn-primary" type="submit" :disabled="saving">
+              <button class="btn btn-primary" type="submit" :disabled="saving || Boolean(conflict)">
                 {{ isEdit ? "Сохранить" : "Создать" }}
               </button>
               <RouterLink v-if="inquiry" class="btn btn-outline-secondary" to="/inquiries">Отмена</RouterLink>
@@ -202,7 +223,9 @@
             <li>Длительность берётся из услуги при записи и меняется только при смене услуги.</li>
             <li>Визиты встык разрешены.</li>
             <li>Отменённые визиты и неявки время не занимают.</li>
-            <li>Если включено списание пакета, списывается одна процедура.</li>
+            <li>Из пакета списывается одна процедура, только если клиент пришёл и отмечено списание.</li>
+            <li>Отмена, неявка, снятая отметка или удаление визита возвращают процедуру; история сохраняется.</li>
+            <li>Визит по пакету не уменьшает баланс клиента и не требует второй оплаты.</li>
             <li>Суммы хранятся как DECIMAL(10,2) в EUR.</li>
           </ul>
         </div>
@@ -220,6 +243,8 @@ import { eventBus, events } from "../services/eventBus";
 import { pushFlash } from "../services/flash";
 import { formatInquiryDate, inquiryPrice, inquiryStatus } from "../services/inquiries";
 import { enumLabel } from "../services/labels";
+import { packageFits, packageTerm } from "../services/packages";
+import { loadAllPages } from "../services/pages";
 import { phoneToTelHref } from "../services/phone";
 import { formatSalonDateTime, salonInputToUtcIso, toSalonInput } from "../services/salonTime";
 import { createStaleGuard } from "../services/staleGuard";
@@ -236,7 +261,6 @@ const meta = reactive({
   services: [],
   devices: [],
   masters: [],
-  active_packages: [],
   enums: {
     client_statuses: ["NEW", "ACTIVE", "LOST"],
     visit_statuses: ["SCHEDULED", "ARRIVED", "CANCELED", "NO_SHOW"],
@@ -293,9 +317,113 @@ const visitStatuses = computed(() =>
     : meta.enums.visit_statuses
 );
 
+// The visit as it was opened for editing.
+const savedVisit = ref(null);
+// Somebody else saved it since: the draft stays on the screen, but only the current version can be edited.
+const conflict = ref("");
+
+// Usable packages of the chosen client. The common list in /meta is limited and may miss them.
+const clientPackages = ref([]);
+const packagesState = ref("idle");
+let packagesRequest = 0;
+
+// The package this visit has already taken a procedure from: it may be used up or expired by now.
+const chargedPackage = computed(() => {
+  const visit = savedVisit.value;
+  return visit?.package_redemption &&
+    visit.client_package &&
+    visit.client_id === form.client_id &&
+    visit.service_id === form.service_id
+    ? visit.client_package
+    : null;
+});
+
+// A new deduction is only for a client who has arrived.
 const filteredPackages = computed(() =>
-  meta.active_packages.filter((item) => Number(item.client_id) === Number(form.client_id))
+  (form.visit_status === "ARRIVED" ? clientPackages.value : []).filter(
+    (item) => item.id !== chargedPackage.value?.id && packageFits(item, form.client_id, form.service_id)
+  )
 );
+
+const packageHint = computed(() => {
+  if (!form.client_id || !form.service_id) {
+    return "Сначала выберите клиента и услугу.";
+  }
+  if (packagesState.value === "failed") {
+    return "Не удалось загрузить пакеты клиента.";
+  }
+  if (chargedPackage.value || filteredPackages.value.length) {
+    return "";
+  }
+  return packagesState.value === "ready"
+    ? "У клиента нет действующего пакета на выбранную услугу."
+    : "Загрузка пакетов…";
+});
+
+// Before the current rule a procedure could be taken from a visit in any status. That very deduction stays while the
+// status, client and service do.
+const canDeduct = computed(
+  () =>
+    form.visit_status === "ARRIVED" ||
+    Boolean(chargedPackage.value && savedVisit.value.visit_status === form.visit_status)
+);
+const deducting = computed(() => canDeduct.value && form.deduct_from_package);
+// Taken before the current accounting: such a visit stays charged as it was until its status changes.
+const keptOldDeduction = computed(() => {
+  const redemption = savedVisit.value?.package_redemption;
+  return Boolean(redemption && !redemption.covers_charge && savedVisit.value.visit_status === form.visit_status);
+});
+const willReturn = computed(() => Boolean(savedVisit.value?.package_redemption) && !deducting.value);
+
+// "Package" comes with the deduction; otherwise it is offered only to a visit already saved with it.
+const paymentMethods = computed(() =>
+  meta.enums.payment_methods.filter(
+    (method) =>
+      method !== "PACKAGE" ||
+      deducting.value ||
+      (savedVisit.value?.payment_method === "PACKAGE" && !savedVisit.value.package_redemption)
+  )
+);
+watch(deducting, (value) => {
+  if (value) {
+    // An old deduction keeps the method it was saved with.
+    form.payment_method = keptOldDeduction.value ? savedVisit.value.payment_method : "PACKAGE";
+  } else if (form.payment_method === "PACKAGE" && !paymentMethods.value.includes("PACKAGE")) {
+    // Chosen by the administrator again: how the client pays is not known here.
+    form.payment_method = "";
+  }
+});
+
+function packageOption(item) {
+  const unpaid = item.payment_state === "UNPAID" ? ", не оплачен" : "";
+  return `${item.name} (осталось ${item.remaining_procedures}, ${packageTerm(item)}${unpaid})`;
+}
+
+async function loadClientPackages() {
+  const request = ++packagesRequest;
+  clientPackages.value = [];
+  if (!deducting.value || !form.client_id || !form.service_id) {
+    packagesState.value = "idle";
+    return;
+  }
+
+  packagesState.value = "loading";
+  try {
+    const items = await loadAllPages(api.get, "/client-packages", {
+      client_id: form.client_id,
+      service_id: form.service_id,
+      state: "ACTIVE",
+    });
+    if (request === packagesRequest) {
+      clientPackages.value = items;
+      packagesState.value = "ready";
+    }
+  } catch {
+    if (request === packagesRequest) {
+      packagesState.value = "failed";
+    }
+  }
+}
 
 const selectedClient = computed(
   () =>
@@ -304,8 +432,14 @@ const selectedClient = computed(
 );
 const selectedClientPhoneLink = computed(() => phoneToTelHref(selectedClient.value?.phone));
 
-// The visit as it was opened for editing.
-const savedVisit = ref(null);
+watch([() => form.client_id, () => form.service_id, deducting], loadClientPackages);
+// A package of another client or service must not stay selected unseen.
+watch([filteredPackages, chargedPackage], () => {
+  const known = [chargedPackage.value, ...filteredPackages.value].some((item) => item?.id === form.client_package_id);
+  if (form.client_package_id && !known) {
+    form.client_package_id = "";
+  }
+});
 const legacyClient = computed(() => {
   const client = savedVisit.value?.client;
   return client && !meta.clients.some((item) => item.id === client.id) ? client : null;
@@ -404,7 +538,6 @@ async function loadMeta() {
   meta.services = response.services || [];
   meta.devices = response.devices || [];
   meta.masters = response.masters || [];
-  meta.active_packages = response.active_packages || [];
   meta.enums = response.enums || meta.enums;
 }
 
@@ -484,6 +617,22 @@ function handleClientCreated(client, isCurrent) {
   form.client_id = client.id;
 }
 
+// Opened from a client card: that client may be outside the limited list of the form.
+async function selectClient(id, isCurrent) {
+  if (!meta.clients.some((client) => client.id === id)) {
+    try {
+      const { client } = await api.get(`/clients/${id}`, {}, { silent: true });
+      if (!isCurrent() || client.is_archived) {
+        return;
+      }
+      addClients([client]);
+    } catch {
+      return;
+    }
+  }
+  form.client_id = id;
+}
+
 async function loadVisit() {
   const isCurrent = formGuard.capture();
 
@@ -508,7 +657,7 @@ async function loadVisit() {
 
   if (!isEdit.value) {
     if (route.query.client_id) {
-      form.client_id = Number(route.query.client_id);
+      await selectClient(Number(route.query.client_id), isCurrent);
     }
     return;
   }
@@ -529,6 +678,7 @@ async function loadVisit() {
   }
 
   savedVisit.value = visit;
+  conflict.value = "";
   Object.assign(form, {
     client_id: visit.client_id,
     service_id: visit.service_id,
@@ -559,6 +709,7 @@ async function submitVisit() {
 
   const payload = { ...form, starts_at: startsAt };
 
+  payload.deduct_from_package = deducting.value;
   if (!payload.deduct_from_package) {
     payload.client_package_id = null;
   }
@@ -574,10 +725,18 @@ async function submitVisit() {
     }
 
     if (editing) {
-      await api.put(`/visits/${route.params.id}`, payload);
+      await api.put(`/visits/${route.params.id}`, { ...payload, revision: savedVisit.value?.revision });
     } else {
       await api.post("/visits", payload);
     }
+  } catch (error) {
+    if (!editing || error.response?.status !== 409) {
+      throw error;
+    }
+    if (isCurrent()) {
+      conflict.value = error.response.data?.message || "Визит уже изменён. Откройте актуальную версию.";
+    }
+    return;
   } finally {
     // The next form has its own saving state.
     if (isCurrent()) {
@@ -632,6 +791,7 @@ watch([() => route.params.id, () => route.query.inquiry], async () => {
 
   saving.value = false;
   savedVisit.value = null;
+  conflict.value = "";
   masterUnavailableHint.value = "";
   inquiry.value = null;
   inquiryError.value = "";

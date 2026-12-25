@@ -15,6 +15,7 @@ class VisitResource extends JsonResource
     {
         return [
             'id' => $this->id,
+            'revision' => $this->when($this->relationLoaded('packageRedemption'), fn (): string => $this->revision()),
             'client_id' => $this->client_id,
             'client' => $this->whenLoaded('client', fn () => $this->client ? [
                 'id' => $this->client->id,
@@ -57,6 +58,7 @@ class VisitResource extends JsonResource
                 'id' => $this->packageRedemption->id,
                 'procedures_deducted' => $this->packageRedemption->procedures_deducted,
                 'redeemed_at' => $this->packageRedemption->redeemed_at?->toIso8601String(),
+                'covers_charge' => $this->packageRedemption->covers_charge,
             ] : null),
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),

@@ -7,6 +7,7 @@ use App\Enums\ClientAcquisitionSource;
 use App\Enums\ClientCohort;
 use App\Enums\ClientStatus;
 use App\Enums\InquiryStatus;
+use App\Enums\PackageStatus;
 use App\Enums\VisitStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ClientStoreRequest;
@@ -114,12 +115,18 @@ class ClientController extends Controller
             ->latest('starts_at')->orderByDesc('id')
             ->paginate(self::HISTORY_PAGE_SIZE, ['*'], 'visits_page', max(1, $request->integer('visits_page', 1)));
 
-        $payments = $client->payments()
+        $payments = $client->payments()->visibleToUser()
             ->with('visit:id,starts_at')
             ->latest('paid_at')->orderByDesc('id')
             ->paginate(self::HISTORY_PAGE_SIZE, ['*'], 'payments_page', max(1, $request->integer('payments_page', 1)));
 
-        $packages = $client->clientPackages()->with('template:id,name')->latest('created_at')->get();
+        $packages = $client->clientPackages()
+            ->when(
+                Gate::allows('manage-packages'),
+                static fn ($query) => $query->with(ClientPackageController::RELATIONS),
+                static fn ($query) => $query->with(ClientPackageController::REDEEM_RELATIONS)->inState(PackageStatus::ACTIVE->value)
+            )
+            ->latest('created_at')->orderByDesc('id')->get();
 
         $linked = [];
         if (Gate::allows('manage-client-acquisition')) {

@@ -22,6 +22,7 @@ class PaymentStoreRequest extends FormRequest
             'idempotency_key' => ['required', 'uuid'],
             'client_id' => ['required', 'integer', 'exists:clients,id'],
             'visit_id' => ['nullable', 'integer', 'exists:visits,id'],
+            'client_package_id' => ['nullable', 'integer', 'exists:client_packages,id'],
             'amount' => ['required', 'numeric', 'decimal:0,2', 'min:0.01', 'max:99999999.99'],
             'payment_method' => ['required', Rule::in(PaymentMethod::values())],
             'paid_at' => ['required', 'date'],

@@ -8,8 +8,10 @@
  */
 
 use App\DTO\Admin\VisitData;
+use App\Http\Controllers\Api\Admin\ClientPackageController;
 use App\Http\Controllers\Api\Admin\ExpenseController;
 use App\Http\Controllers\Api\Admin\PaymentController;
+use App\Http\Requests\Admin\ClientPackageStoreRequest;
 use App\Http\Requests\Admin\ExpenseStoreRequest;
 use App\Http\Requests\Admin\PaymentStoreRequest;
 use App\Models\User;
@@ -18,6 +20,7 @@ use App\Services\Admin\MasterScheduleService;
 use App\Services\Admin\VisitService;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Routing\Redirector;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\RaceDatabase;
 
@@ -26,6 +29,8 @@ require __DIR__.'/../../vendor/autoload.php';
 $app = require __DIR__.'/../../bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
 RaceDatabase::connect();
+// Package payments are for administrators, and the package log names the user.
+Auth::setUser(User::query()->where('role', 'ADMIN')->firstOrFail());
 
 [, $waiterId, $visit, $readyPath] = $argv;
 
@@ -36,14 +41,21 @@ DB::transaction(function () use ($waiterId, $visit, $readyPath, $operation): voi
         $master = User::query()->findOrFail($payload['master_id']);
         app(MasterScheduleService::class)->update($master, array_fill(0, 7, null), [], $master->schedule_version);
         echo "SCHEDULED\n";
-    } elseif ($operation === 'payment' || $operation === 'expense') {
-        $requestClass = $operation === 'payment' ? PaymentStoreRequest::class : ExpenseStoreRequest::class;
+    } elseif (in_array($operation, ['payment', 'expense', 'package'], true)) {
+        $requestClass = match ($operation) {
+            'payment' => PaymentStoreRequest::class,
+            'expense' => ExpenseStoreRequest::class,
+            'package' => ClientPackageStoreRequest::class,
+        };
         $request = $requestClass::create('/', 'POST', $payload);
         $request->setContainer(app())->setRedirector(app(Redirector::class));
         $request->validateResolved();
         if ($operation === 'payment') {
             app(PaymentController::class)->store($request);
             echo "PAID\n";
+        } elseif ($operation === 'package') {
+            app(ClientPackageController::class)->store($request);
+            echo "ASSIGNED\n";
         } else {
             app(ExpenseController::class)->store($request);
             echo "EXPENSE\n";

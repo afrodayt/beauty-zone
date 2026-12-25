@@ -22,6 +22,7 @@ class PaymentResource extends JsonResource
                 'phone' => $this->client->phone,
             ]),
             'visit_id' => $this->visit_id,
+            'client_package_id' => $this->client_package_id,
             'amount' => (float) $this->amount,
             'payment_method' => $this->payment_method->value,
             'paid_at' => $this->paid_at?->toIso8601String(),

@@ -23,6 +23,8 @@ readonly class VisitData
         public bool $deductFromPackage,
         /** False when the request does not mention the device at all: an update then keeps the current one. */
         public bool $deviceGiven,
+        /** The version the edit started from, see Visit::revision(). Null from a client that does not send it. */
+        public ?string $revision = null,
     ) {}
 
     /**
@@ -44,6 +46,7 @@ readonly class VisitData
             masterComment: isset($data['master_comment']) ? (string) $data['master_comment'] : null,
             deductFromPackage: (bool) ($data['deduct_from_package'] ?? false),
             deviceGiven: array_key_exists('device_id', $data),
+            revision: $data['revision'] ?? null,
         );
     }
 }

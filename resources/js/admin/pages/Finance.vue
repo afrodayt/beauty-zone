@@ -27,8 +27,9 @@
       Период данных: {{ appliedPeriod.from }} — {{ appliedPeriod.to }}
     </div>
     <div class="col-12 small text-secondary">
-      Показатели по всему салону, по фактически внесённым оплатам и расходам. Это не расчёт прибыли или долей. Суммы
-      отражают записи журнала, включая записи с методом «Пакет».
+      Показатели по всему салону, по фактически внесённым оплатам и расходам. Это не расчёт прибыли или долей. Оплата
+      пакета входит один раз, когда получена; визиты по пакету новых поступлений не создают. Старые записи с методом
+      «Пакет» остаются в суммах как были.
     </div>
     <div class="col-md-3" v-for="card in cards" :key="card.label">
       <div class="card shadow-sm h-100">
@@ -43,6 +44,9 @@
       <div class="card shadow-sm mb-4">
         <div class="card-header fw-semibold">Добавить платеж</div>
         <div class="card-body">
+          <p class="small text-secondary">
+            Оплату пакета принимайте в разделе «Пакеты», чтобы она не попала в баланс клиента как аванс.
+          </p>
           <form class="row g-2" @submit.prevent="createPayment">
             <fieldset class="row g-2 m-0 p-0" :disabled="paymentIntent.saving || paymentIntent.unknown">
               <div class="col-12">
@@ -67,7 +71,7 @@
               <div class="col-6">
                 <label class="form-label">Метод</label>
                 <select v-model="paymentForm.payment_method" class="form-select" required>
-                  <option v-for="method in meta.enums.payment_methods" :key="method" :value="method">
+                  <option v-for="method in moneyMethods" :key="method" :value="method">
                     {{ enumLabel(method) }}
                   </option>
                 </select>
@@ -172,7 +176,18 @@
                 <td>{{ formatSalonDateTime(item.paid_at) }}</td>
                 <td>{{ enumLabel(item.payment_method) }}</td>
                 <td>{{ formatMoney(item.amount) }}</td>
-                <td>{{ item.note || "-" }}</td>
+                <td>
+                  {{
+                    [item.client_package_id && `Пакет #${item.client_package_id}`, item.note]
+                      .filter(Boolean)
+                      .join(" · ") || "-"
+                  }}
+                </td>
+              </tr>
+              <tr v-if="!isAdmin">
+                <td colspan="5" class="text-secondary">
+                  Оплаты пакетов входят в итоги, но в списке их видит только администратор.
+                </td>
               </tr>
               <tr v-if="!payments.length">
                 <td colspan="5" class="text-center text-secondary py-3">
@@ -273,6 +288,11 @@ const expenseForm = reactive({
   date: today,
   note: "",
 });
+
+const isAdmin = window.__ADMIN_USER__?.role === "ADMIN";
+
+// "Package" is not money received; the server refuses it for new payments.
+const moneyMethods = computed(() => meta.enums.payment_methods.filter((method) => method !== "PACKAGE"));
 
 const cards = computed(() => [
   { label: "Получено оплат", value: !loaded.value ? "—" : `${formatMoney(summary.revenue)} EUR` },

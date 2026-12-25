@@ -137,29 +137,7 @@
         </div>
 
         <h6 class="mt-4 mb-2">Пакеты</h6>
-        <div class="table-responsive">
-          <table class="table table-sm align-middle">
-            <thead>
-              <tr>
-                <th>Название</th>
-                <th>Осталось</th>
-                <th>До</th>
-                <th>Статус</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in payload.packages" :key="item.id">
-                <td>{{ item.name }}</td>
-                <td>{{ item.remaining_procedures }} / {{ item.total_procedures }}</td>
-                <td>{{ formatDateTime(item.expires_at) }}</td>
-                <td>{{ enumLabel(item.status) }}</td>
-              </tr>
-              <tr v-if="!payload.packages.length">
-                <td colspan="4" class="text-center text-secondary py-3">Нет пакетов</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <ClientPackageList :packages="payload.packages" class="border rounded" />
       </div>
 
       <div v-if="isAdmin" class="col-12">
@@ -250,6 +228,7 @@
 
 <script setup>
 import ClientLinkedInquiries from "./ClientLinkedInquiries.vue";
+import ClientPackageList from "./ClientPackageList.vue";
 import ClientAcquisitionFields from "./ClientAcquisitionFields.vue";
 import { acquisitionDraft } from "../utils/clientAcquisition";
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";

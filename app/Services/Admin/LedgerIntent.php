@@ -25,11 +25,10 @@ final class LedgerIntent
 
         try {
             return DB::transaction(function () use ($model, $key, $hash, $attributes, $validate): Model {
-                if ($validate !== null) {
-                    $validate();
-                }
+                // Values the server derives itself are saved, but are not part of the intent that a retry repeats.
+                $derived = $validate !== null ? $validate() : null;
 
-                $entry = new $model($attributes);
+                $entry = new $model([...$attributes, ...($derived ?? [])]);
                 $entry->forceFill(['idempotency_key' => $key, 'request_hash' => $hash]);
                 if (! $entry->save()) {
                     throw new \RuntimeException('Ledger entry was not saved.');
