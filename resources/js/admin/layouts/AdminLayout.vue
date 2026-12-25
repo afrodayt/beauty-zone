@@ -55,11 +55,11 @@
 
 <script setup>
 import { Collapse } from "bootstrap";
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import BreadcrumbsBar from "../components/BreadcrumbsBar.vue";
 import FlashNotifications from "../components/FlashNotifications.vue";
-import { closeMobileMenu } from "../utils/mobileMenu";
+import { closeMobileMenu, guardClosingMenu } from "../utils/mobileMenu";
 
 const logoSrc = "/assets/img/logo.png";
 
@@ -98,10 +98,14 @@ const userDisplayName = computed(() => {
 const route = useRoute();
 const menuRef = ref(null);
 const togglerRef = ref(null);
+const desktop = window.matchMedia("(min-width: 992px)"); // navbar-expand-lg
 
 function closeMenu() {
-  closeMobileMenu(menuRef.value, togglerRef.value, Collapse.getInstance(menuRef.value));
+  closeMobileMenu(menuRef.value, togglerRef.value, Collapse.getInstance(menuRef.value), desktop);
 }
+
+// Every way of closing, also the menu button itself.
+onMounted(() => menuRef.value.addEventListener("hide.bs.collapse", () => guardClosingMenu(menuRef.value, desktop)));
 
 // Links close the menu on click (also for the current page); this covers "back" (also query only) and redirects.
 watch(() => route.fullPath, closeMenu);
