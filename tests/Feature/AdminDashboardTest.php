@@ -243,6 +243,25 @@ class AdminDashboardTest extends TestCase
         $this->assertSame(['UNPAID'], array_values(array_unique(array_column($rows, 'payment_state'))));
     }
 
+    public function test_a_master_cannot_learn_from_the_unpaid_filter_whether_a_package_is_paid(): void
+    {
+        $package = $this->package(['remaining_procedures' => 3]);
+        $url = "/api/admin/client-packages?client_id={$this->client->id}&service_id={$this->service->id}";
+        $this->actingAs($this->master);
+
+        $unpaid = $this->getJson("{$url}&state=USED_UNPAID")->assertUnprocessable()->assertJsonValidationErrors('state');
+        $unpaidList = $this->getJson($url)->assertOk()->assertJsonCount(1, 'data');
+        $this->payment($package);
+        $paid = $this->getJson("{$url}&state=USED_UNPAID")->assertUnprocessable();
+
+        $this->assertSame($unpaid->getContent(), $paid->getContent());
+        $this->assertSame($unpaidList->getContent(), $this->getJson($url)->assertOk()->getContent());
+        // The same answer as for a state that does not exist, and the master's own filters go on working.
+        $this->assertSame($unpaid->getContent(), $this->getJson("{$url}&state=BOGUS")->assertUnprocessable()->getContent());
+        $this->getJson("{$url}&state=ACTIVE")->assertOk()->assertJsonCount(1, 'data');
+        $this->getJson("{$url}&state=EXPIRES_SOON")->assertOk()->assertJsonCount(0, 'data');
+    }
+
     public function test_opening_the_page_only_reads(): void
     {
         $this->visit('2027-01-15 08:30');
