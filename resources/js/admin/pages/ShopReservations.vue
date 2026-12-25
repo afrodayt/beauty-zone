@@ -3,7 +3,11 @@
     <div class="card-header fw-semibold d-flex flex-wrap justify-content-between align-items-center gap-2">
       <span>Резервы товаров</span>
       <div class="d-flex flex-wrap align-items-center gap-2">
-        <select v-model="status" class="form-select form-select-sm w-auto" aria-label="Статус" @change="load(1)">
+        <select
+          v-model="status"
+          class="form-select form-select-sm w-auto"
+          aria-label="Статус"
+          @change="setStatus(status)">
           <option value="">Все статусы</option>
           <option v-for="(view, value) in statuses" :key="value" :value="value">{{ view.label }}</option>
         </select>
@@ -175,8 +179,8 @@
 
 <script setup>
 import { onMounted, ref } from "vue";
-import { useRoute } from "vue-router";
 import BaseModal from "../components/BaseModal.vue";
+import { useQueryFilter } from "../composables/useQueryFilter";
 import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
 
@@ -189,9 +193,7 @@ const statuses = {
 
 const items = ref([]);
 const meta = ref({ current_page: 1, last_page: 1 });
-// A link may open the list already filtered: /reservations?status=PENDING.
-const linkedStatus = useRoute().query.status;
-const status = ref(Object.keys(statuses).includes(linkedStatus) ? linkedStatus : "");
+const { value: status, set: setStatus } = useQueryFilter("status", Object.keys(statuses), () => load(1));
 const loading = ref(false);
 const loaded = ref(false);
 const error = ref("");

@@ -132,7 +132,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { useRoute } from "vue-router";
+import { useQueryFilter } from "../composables/useQueryFilter";
 import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
 import { formatInquiryDate, INQUIRY_STATUSES, inquiryPrice, inquiryStatus } from "../services/inquiries";
@@ -144,9 +144,11 @@ const REFRESH_MS = 15000;
 
 const items = ref([]);
 const meta = ref({ current_page: 1, last_page: 1, total: 0 });
-// A link may open the list already filtered: /inquiries?status=NEW.
-const linkedStatus = useRoute().query.status;
-const statusFilter = ref(INQUIRY_STATUSES.some(({ value }) => value === linkedStatus) ? linkedStatus : "");
+const { value: statusFilter, set: setFilter } = useQueryFilter(
+  "status",
+  INQUIRY_STATUSES.map(({ value }) => value),
+  () => load(1)
+);
 const savingId = ref(null);
 const loading = ref(false);
 const loaded = ref(false);
@@ -178,11 +180,6 @@ const emptyText = computed(() => {
 
 function isOpen(inquiry) {
   return inquiry.status === "NEW" || inquiry.status === "CONTACTED";
-}
-
-function setFilter(status) {
-  statusFilter.value = status;
-  load(1);
 }
 
 async function saveStatus(inquiry, status) {

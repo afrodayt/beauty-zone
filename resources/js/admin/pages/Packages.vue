@@ -28,7 +28,7 @@
             </div>
             <div class="col-md-3">
               <label class="form-label" for="packages-state">Состояние</label>
-              <select id="packages-state" v-model="filters.state" class="form-select" @change="loadPackages(1)">
+              <select id="packages-state" v-model="filters.state" class="form-select" @change="setState(state)">
                 <option value="">Все</option>
                 <option v-for="(label, value) in stateFilters" :key="value" :value="value">{{ label }}</option>
               </select>
@@ -146,13 +146,13 @@
 
 <script setup>
 import { onMounted, reactive, ref } from "vue";
-import { useRoute } from "vue-router";
 import ClientPackageList from "../components/ClientPackageList.vue";
 import PackageAssignModal from "../components/PackageAssignModal.vue";
 import PackageEditModal from "../components/PackageEditModal.vue";
 import PackagePaymentModal from "../components/PackagePaymentModal.vue";
 import PackageTemplateModal from "../components/PackageTemplateModal.vue";
 import PagerBar from "../components/PagerBar.vue";
+import { useQueryFilter } from "../composables/useQueryFilter";
 import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
 import { PACKAGE_STATES } from "../services/packages";
@@ -170,9 +170,13 @@ const stateFilters = {
   ...Object.fromEntries(Object.entries(PACKAGE_STATES).map(([value, state]) => [value, state.label])),
   USED_UNPAID: "Использован, не оплачен",
 };
-// A link may open the list already filtered: /packages?state=EXPIRES_SOON.
-const linkedState = useRoute().query.state;
-const filters = reactive({ search: "", state: Object.keys(stateFilters).includes(linkedState) ? linkedState : "" });
+const { value: state, set: setState } = useQueryFilter("state", Object.keys(stateFilters), () => {
+  // A master has no list here.
+  if (isAdmin) {
+    loadPackages(1);
+  }
+});
+const filters = reactive({ search: "", state });
 const templateActive = ref("");
 const toggling = ref(false);
 const packages = reactive(emptyList());
@@ -222,8 +226,8 @@ function reloadAll() {
 }
 
 function resetFilters() {
-  Object.assign(filters, { search: "", state: "" });
-  loadPackages(1);
+  filters.search = "";
+  setState("");
 }
 
 async function toggleTemplate(item) {
