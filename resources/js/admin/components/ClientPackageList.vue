@@ -16,8 +16,17 @@
             <span class="badge ms-1" :class="packageState(item).badge">{{ packageState(item).label }}</span>
           </div>
           <small class="d-block text-secondary">
-            {{ item.service ? `Услуга: ${item.service.name}` : "Любая услуга" }} ·
+            {{ item.service ? `Услуга: ${item.service.name}` : "Старый пакет без услуги" }} ·
             {{ packageTerm(item) }}
+          </small>
+          <small v-if="item.payment_state" class="d-block" :data-payment="item.payment_state">
+            <span class="text-secondary">
+              <template v-if="item.purchased_on">Куплен {{ formatDay(item.purchased_on) }} ·</template>
+              {{ Number(item.purchased_amount).toFixed(2) }} EUR ·
+            </span>
+            <span :class="item.payment_state === 'UNPAID' ? 'text-danger fw-semibold' : 'text-secondary'">
+              {{ paymentText(item) }}
+            </span>
           </small>
         </div>
         <div class="text-end ms-auto">
@@ -28,29 +37,42 @@
           </div>
           <div class="d-flex flex-wrap justify-content-end gap-2 mt-1">
             <button
+              v-if="item.history"
               type="button"
               class="btn btn-sm btn-outline-secondary"
               :aria-expanded="opened.has(item.id)"
               @click="toggle(item.id)">
-              История ({{ item.redemptions?.length || 0 }})
+              История ({{ item.history.length }})
             </button>
             <slot name="actions" :item="item" />
           </div>
         </div>
       </div>
       <ul v-if="opened.has(item.id)" class="list-unstyled small border-top mt-2 pt-2 mb-0">
-        <li v-for="entry in item.redemptions" :key="entry.id" class="mb-1">
-          −{{ entry.procedures_deducted }} · {{ formatSalonDateTime(entry.redeemed_at) }} ·
-          {{ entry.service_name || "Услуга в архиве" }} · {{ enumLabel(entry.visit_status) }}
-          <RouterLink v-if="!entry.visit_deleted" class="ms-1" :to="`/visits/${entry.visit_id}/edit`">
-            Визит #{{ entry.visit_id }}
-          </RouterLink>
-          <span v-else class="text-secondary ms-1">Визит #{{ entry.visit_id }} удалён</span>
+        <li v-for="entry in item.history" :key="entry.key" class="mb-2" :data-operation="entry.type">
+          <strong class="me-1">{{ OPERATIONS[entry.type] }}</strong>
+          <template v-if="entry.procedures">
+            {{ entry.procedures > 0 ? "+" : "−" }}{{ Math.abs(entry.procedures) }}
+          </template>
+          <span v-if="entry.remaining_after !== null" class="text-secondary">
+            · остаток {{ entry.remaining_after }}
+          </span>
+          <div v-if="entry.visit_id">
+            {{ entry.service_name || "Услуга в архиве" }}, визит {{ formatSalonDateTime(entry.visit_starts_at) }}
+            <RouterLink :to="`/visits/${entry.visit_id}/edit`">#{{ entry.visit_id }}</RouterLink>
+          </div>
+          <div class="text-secondary">
+            {{
+              [entry.note, entry.created_at && formatSalonDateTime(entry.created_at), entry.user_name]
+                .filter(Boolean)
+                .join(" · ")
+            }}
+          </div>
         </li>
         <li v-if="usedWithoutVisit(item)" class="text-secondary">
           Использовано без привязки к визиту: {{ usedWithoutVisit(item) }}
         </li>
-        <li v-if="!item.redemptions?.length && !usedWithoutVisit(item)" class="text-secondary">Списаний не было</li>
+        <li v-if="!item.history.length && !usedWithoutVisit(item)" class="text-secondary">Операций не было</li>
       </ul>
     </li>
     <li v-if="!packages.length" class="list-group-item text-center text-secondary py-3">{{ emptyText }}</li>
@@ -59,8 +81,7 @@
 
 <script setup>
 import { ref } from "vue";
-import { enumLabel } from "../services/labels";
-import { packageState, packageTerm, usedWithoutVisit } from "../services/packages";
+import { OPERATIONS, packageState, packageTerm, paymentText, usedWithoutVisit } from "../services/packages";
 import { formatSalonDateTime } from "../services/salonTime";
 
 defineProps({
@@ -71,6 +92,10 @@ defineProps({
 
 const isAdmin = window.__ADMIN_USER__?.role === "ADMIN";
 const opened = ref(new Set());
+
+function formatDay(value) {
+  return value.split("-").reverse().join(".");
+}
 
 function toggle(id) {
   if (!opened.value.delete(id)) {

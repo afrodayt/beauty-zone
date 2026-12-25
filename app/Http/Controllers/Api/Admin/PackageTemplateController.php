@@ -30,10 +30,12 @@ class PackageTemplateController extends Controller
 
     public function store(PackageTemplateStoreRequest $request): PackageTemplateResource
     {
-        $template = PackageTemplate::query()->create([
+        $template = new PackageTemplate([
             ...$request->validated(),
             'is_active' => $request->boolean('is_active', true),
         ]);
+        $this->ensureOneService($template);
+        $template->save();
 
         return new PackageTemplateResource($template->load('service:id,name,color'));
     }
@@ -44,8 +46,8 @@ class PackageTemplateController extends Controller
     }
 
     /**
-     * Sold packages hold their own name, procedures, amount and term. Only the service is read through the
-     * template, so it is fixed once the template has been sold.
+     * Sold packages hold their own name, service, procedures, amount and term. Older ones read the service through
+     * the template, so it is fixed once the template has been sold.
      */
     public function update(PackageTemplateUpdateRequest $request, PackageTemplate $packageTemplate): PackageTemplateResource
     {
@@ -70,12 +72,23 @@ class PackageTemplateController extends Controller
                 ]);
             }
 
+            $this->ensureOneService($current);
             $current->save();
 
             return $current;
         }, 3);
 
         return new PackageTemplateResource($template->load('service:id,name,color'));
+    }
+
+    /** An old template without a service can still be switched off, but not sold. */
+    private function ensureOneService(PackageTemplate $template): void
+    {
+        if ($template->service_id === null && $template->is_active) {
+            throw ValidationException::withMessages([
+                'service_id' => ['Выберите услугу: пакет действует только на одну. Старый шаблон без услуги можно только отключить.'],
+            ]);
+        }
     }
 
     public function destroy(): JsonResponse

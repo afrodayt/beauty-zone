@@ -34,12 +34,17 @@
         <div class="col-md-6">
           <label class="form-label" for="assign-template">Шаблон</label>
           <select id="assign-template" v-model="form.package_template_id" class="form-select" @change="applyTemplate">
-            <option :value="null">Свободный пакет (любая услуга)</option>
+            <option :value="null">Без шаблона</option>
             <option v-for="item in templates" :key="item.id" :value="item.id">{{ item.name }}</option>
           </select>
-          <div v-if="template" class="form-text">
-            {{ template.service ? `Только на услугу: ${template.service.name}.` : "На любую услугу." }}
-          </div>
+          <div v-if="template" class="form-text">Только на услугу: {{ template.service?.name }}.</div>
+        </div>
+        <div v-if="!template" class="col-md-6">
+          <label class="form-label" for="assign-service">Услуга</label>
+          <select id="assign-service" v-model="form.service_id" class="form-select" required>
+            <option value="">Выберите услугу</option>
+            <option v-for="item in services" :key="item.id" :value="item.id">{{ item.name }}</option>
+          </select>
         </div>
         <div class="col-md-6">
           <label class="form-label" for="assign-name">Название</label>
@@ -76,17 +81,25 @@
             step="0.01"
             class="form-control"
             required />
-          <div class="form-text">Платёж не создаётся. Оплату внесите отдельно в разделе «Финансы».</div>
+          <div class="form-text">Пакет будет «Не оплачен», пока вы не нажмёте «Принять оплату» в списке.</div>
         </div>
-        <div class="col-12">
+        <div class="col-md-6">
+          <label class="form-label" for="assign-purchased">Дата покупки</label>
+          <input
+            id="assign-purchased"
+            v-model="form.purchased_on"
+            type="date"
+            class="form-control"
+            :max="salonToday()"
+            required />
+          <div v-if="template" class="form-text" data-test="term">
+            Действует до {{ templateTerm }} включительно: {{ template.duration_days }} дн. с даты покупки.
+          </div>
+        </div>
+        <div v-if="!template" class="col-md-6">
           <label class="form-label" for="assign-expires">Действует до (время салона)</label>
           <input id="assign-expires" v-model="form.expires_at" type="datetime-local" class="form-control" />
-          <div class="form-text">
-            Пустое поле — без срока.
-            <template v-if="template">
-              В шаблоне указано {{ template.duration_days }} дн.; дата не подставляется, укажите её сами.
-            </template>
-          </div>
+          <div class="form-text">Пустое поле — без срока.</div>
         </div>
       </fieldset>
       <div v-if="intent.unknown && !intent.saving" class="alert alert-warning mt-3 mb-0" role="alert">
@@ -111,9 +124,11 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
 import { ledgerIntent, saveLedgerIntent } from "../services/ledgerIntent";
-import { salonInputToUtcIso } from "../services/salonTime";
+import { lastValidDay } from "../services/packages";
+import { salonInputToUtcIso, salonToday } from "../services/salonTime";
 import BaseModal from "./BaseModal.vue";
 
+defineProps({ services: { type: Array, required: true } });
 const emit = defineEmits(["saved"]);
 
 const modalRef = ref(null);
@@ -127,6 +142,8 @@ const unknownReason = ref("");
 const form = reactive({});
 
 const template = computed(() => templates.value.find((item) => item.id === form.package_template_id) || null);
+
+const templateTerm = computed(() => lastValidDay(form.purchased_on, template.value?.duration_days));
 
 let searchTimer = null;
 let searchRequest = 0;
@@ -169,6 +186,8 @@ function reset() {
   clearClient();
   Object.assign(form, {
     package_template_id: null,
+    service_id: "",
+    purchased_on: salonToday(),
     name: "",
     total_procedures: 10,
     remaining_procedures: 10,
@@ -192,7 +211,8 @@ function open() {
   modalRef.value.open();
   api
     .get("/package-templates", { active: 1, per_page: 100 })
-    .then((response) => (templates.value = response.data || []))
+    // An old template without a service can no longer be sold.
+    .then((response) => (templates.value = (response.data || []).filter((item) => item.service_id)))
     .catch(() => {});
 }
 
@@ -200,6 +220,9 @@ function applyTemplate() {
   if (!template.value) {
     return;
   }
+  // Both come from the template on the server.
+  form.service_id = "";
+  form.expires_at = "";
   form.name = template.value.name;
   form.total_procedures = template.value.procedure_count;
   form.remaining_procedures = template.value.procedure_count;

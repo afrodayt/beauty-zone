@@ -10,8 +10,10 @@
       </div>
       <div class="col-md-6">
         <label class="form-label" for="template-service">Услуга</label>
-        <select id="template-service" v-model="form.service_id" class="form-select" :disabled="serviceLocked">
-          <option :value="null">Любая услуга</option>
+        <select id="template-service" v-model="form.service_id" class="form-select" required :disabled="serviceLocked">
+          <option value="">
+            {{ source && !source.service_id ? "Без услуги (старый шаблон)" : "Выберите услугу" }}
+          </option>
           <option v-if="retiredService" :value="retiredService.id">{{ retiredService.name }} (отключена)</option>
           <option v-for="service in services" :key="service.id" :value="service.id">{{ service.name }}</option>
         </select>
@@ -19,7 +21,7 @@
           {{
             serviceLocked
               ? "Шаблон уже назначен клиентам, услугу менять нельзя."
-              : "Пакет можно будет списать только на эту услугу."
+              : "Пакет действует только на эту услугу."
           }}
         </div>
       </div>
@@ -45,7 +47,7 @@
           required />
       </div>
       <div class="col-md-6">
-        <label class="form-label" for="template-days">Длительность (дней)</label>
+        <label class="form-label" for="template-days">Срок (дней с даты покупки)</label>
         <input
           id="template-days"
           v-model.number="form.duration_days"
@@ -93,7 +95,8 @@ function open(template = null) {
   source.value = template;
   Object.assign(form, {
     name: template?.name || "",
-    service_id: template?.service_id ?? null,
+    // An empty string, not null: Vue drops a null option value and "required" would then pass.
+    service_id: template?.service_id ?? "",
     procedure_count: template?.procedure_count ?? 10,
     price: template?.price ?? 0,
     duration_days: template?.duration_days ?? 90,

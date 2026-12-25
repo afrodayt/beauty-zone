@@ -58,7 +58,9 @@
     </div>
     <div class="col-12 small text-secondary">
       Оплаты, расходы, средняя оплата и финансы по дням — по всему салону. Фильтры мастера, услуги и оборудования
-      относятся только к проведённым визитам и их стоимости.
+      относятся только к проведённым визитам и их стоимости. Стоимость визитов — это объём оказанных услуг, а не
+      полученные деньги: визиты по пакетам входят в неё, но не в оплаты и не в долг клиента. Визиты, списанные до ввода
+      этого правила, считаются как раньше.
     </div>
     <div class="col-md-3" v-for="card in summaryCards" :key="card.label">
       <div class="card shadow-sm h-100">
@@ -79,6 +81,7 @@
                 <th>Услуга</th>
                 <th>Визиты</th>
                 <th>Стоимость визитов</th>
+                <th>Из них по пакетам</th>
               </tr>
             </thead>
             <tbody>
@@ -86,9 +89,10 @@
                 <td>{{ item.service_name }}</td>
                 <td>{{ item.visits_count }}</td>
                 <td>{{ formatMoney(item.revenue) }}</td>
+                <td>{{ formatMoney(item.package_value) }}</td>
               </tr>
               <tr v-if="!reports.services.length">
-                <td colspan="3" class="text-center text-secondary py-3">
+                <td colspan="4" class="text-center text-secondary py-3">
                   {{ loaded ? "Нет данных" : "Данные не загружены" }}
                 </td>
               </tr>
@@ -108,6 +112,7 @@
                 <th>Мастер</th>
                 <th>Визиты</th>
                 <th>Стоимость визитов</th>
+                <th>Из них по пакетам</th>
               </tr>
             </thead>
             <tbody>
@@ -115,9 +120,10 @@
                 <td>{{ item.master_name || "-" }}</td>
                 <td>{{ item.visits_count }}</td>
                 <td>{{ formatMoney(item.revenue) }}</td>
+                <td>{{ formatMoney(item.package_value) }}</td>
               </tr>
               <tr v-if="!reports.masters.length">
-                <td colspan="3" class="text-center text-secondary py-3">
+                <td colspan="4" class="text-center text-secondary py-3">
                   {{ loaded ? "Нет данных" : "Данные не загружены" }}
                 </td>
               </tr>
@@ -136,7 +142,8 @@
               <tr>
                 <th>Клиент</th>
                 <th>Визиты</th>
-                <th>Начисления</th>
+                <th>Начислено без пакетов</th>
+                <th>Визиты по пакетам</th>
                 <th>Оплаты клиента (все услуги)</th>
               </tr>
             </thead>
@@ -145,10 +152,11 @@
                 <td>{{ item.client_name }}</td>
                 <td>{{ item.visits_count }}</td>
                 <td>{{ formatMoney(item.charges) }}</td>
+                <td>{{ formatMoney(item.package_value) }}</td>
                 <td>{{ formatMoney(item.payments) }}</td>
               </tr>
               <tr v-if="!reports.clients.length">
-                <td colspan="4" class="text-center text-secondary py-3">
+                <td colspan="5" class="text-center text-secondary py-3">
                   {{ loaded ? "Нет данных" : "Данные не загружены" }}
                 </td>
               </tr>

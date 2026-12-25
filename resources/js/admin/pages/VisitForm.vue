@@ -145,11 +145,14 @@
               <div v-if="inquiry && draft.price !== null" class="form-text">
                 Перенесена цена, которую клиент подтвердил в заявке, в том числе акционная. Её можно изменить.
               </div>
+              <div v-if="deducting && !keptOldDeduction" class="form-text">
+                Стоимость услуги для отчётов. С баланса клиента не спишется.
+              </div>
             </div>
             <div class="col-md-3">
               <label class="form-label">Метод оплаты</label>
-              <select v-model="form.payment_method" class="form-select" required>
-                <option v-for="method in meta.enums.payment_methods" :key="method" :value="method">
+              <select v-model="form.payment_method" class="form-select" required :disabled="deducting">
+                <option v-for="method in paymentMethods" :key="method" :value="method">
                   {{ enumLabel(method) }}
                 </option>
               </select>
@@ -166,11 +169,11 @@
               <label class="form-label">Комментарий мастера</label>
               <input v-model="form.master_comment" type="text" class="form-control" />
             </div>
-            <div class="col-12 form-check">
+            <div v-if="canDeduct" class="col-12 form-check">
               <input id="deduct" v-model="form.deduct_from_package" class="form-check-input" type="checkbox" />
-              <label class="form-check-label" for="deduct">Списывать из пакета</label>
+              <label class="form-check-label" for="deduct">Списать процедуру из пакета</label>
             </div>
-            <div class="col-md-6" v-if="form.deduct_from_package">
+            <div class="col-md-6" v-if="deducting">
               <label class="form-label">Пакет клиента</label>
               <select v-model.number="form.client_package_id" class="form-select" required>
                 <option value="">Выберите пакет</option>
@@ -183,10 +186,10 @@
               </select>
               <div v-if="packageHint" class="form-text">{{ packageHint }}</div>
             </div>
-            <div v-if="form.deduct_from_package && !takesTime" class="col-12">
+            <div v-if="willReturn" class="col-12">
               <div class="alert alert-warning py-2 mb-0">
-                Визит не состоялся, но процедура останется списанной. Чтобы вернуть её в пакет, снимите галочку
-                «Списывать из пакета».
+                При сохранении процедура вернётся в пакет. Списание и возврат останутся в истории, деньги не
+                возвращаются.
               </div>
             </div>
             <div class="col-12 d-flex gap-2">
@@ -212,8 +215,9 @@
             <li>Длительность берётся из услуги при записи и меняется только при смене услуги.</li>
             <li>Визиты встык разрешены.</li>
             <li>Отменённые визиты и неявки время не занимают.</li>
-            <li>Если включено списание пакета, списывается одна процедура сразу при сохранении визита.</li>
-            <li>Процедура возвращается в пакет, если снять галочку списания или удалить визит.</li>
+            <li>Из пакета списывается одна процедура, только если клиент пришёл и отмечено списание.</li>
+            <li>Отмена, неявка, снятая отметка или удаление визита возвращают процедуру; история сохраняется.</li>
+            <li>Визит по пакету не уменьшает баланс клиента и не требует второй оплаты.</li>
             <li>Суммы хранятся как DECIMAL(10,2) в EUR.</li>
           </ul>
         </div>
@@ -304,6 +308,9 @@ const visitStatuses = computed(() =>
     : meta.enums.visit_statuses
 );
 
+// The visit as it was opened for editing.
+const savedVisit = ref(null);
+
 // Usable packages of the chosen client. The common list in /meta is limited and may miss them.
 const clientPackages = ref([]);
 const packagesState = ref("idle");
@@ -327,8 +334,8 @@ const filteredPackages = computed(() =>
 );
 
 const packageHint = computed(() => {
-  if (!form.client_id) {
-    return "Сначала выберите клиента.";
+  if (!form.client_id || !form.service_id) {
+    return "Сначала выберите клиента и услугу.";
   }
   if (packagesState.value === "failed") {
     return "Не удалось загрузить пакеты клиента.";
@@ -341,23 +348,60 @@ const packageHint = computed(() => {
     : "Загрузка пакетов…";
 });
 
-const takesTime = computed(() => ["SCHEDULED", "ARRIVED"].includes(form.visit_status));
+// Before the current rule a procedure could be taken from a visit in any status: it stays while the status does.
+const canDeduct = computed(
+  () =>
+    form.visit_status === "ARRIVED" ||
+    Boolean(savedVisit.value?.package_redemption && savedVisit.value.visit_status === form.visit_status)
+);
+const deducting = computed(() => canDeduct.value && form.deduct_from_package);
+// Taken before the current accounting: such a visit stays charged as it was until its status changes.
+const keptOldDeduction = computed(() => {
+  const redemption = savedVisit.value?.package_redemption;
+  return Boolean(redemption && !redemption.covers_charge && savedVisit.value.visit_status === form.visit_status);
+});
+const willReturn = computed(() => Boolean(savedVisit.value?.package_redemption) && !deducting.value);
+
+// "Package" comes with the deduction; otherwise it is offered only to a visit already saved with it.
+const paymentMethods = computed(() =>
+  meta.enums.payment_methods.filter(
+    (method) =>
+      method !== "PACKAGE" ||
+      deducting.value ||
+      (savedVisit.value?.payment_method === "PACKAGE" && !savedVisit.value.package_redemption)
+  )
+);
+watch(deducting, (value) => {
+  if (value) {
+    // An old deduction keeps the method it was saved with.
+    form.payment_method = keptOldDeduction.value ? savedVisit.value.payment_method : "PACKAGE";
+  } else if (form.payment_method === "PACKAGE" && !paymentMethods.value.includes("PACKAGE")) {
+    // Chosen by the administrator again: how the client pays is not known here.
+    form.payment_method = "";
+  }
+});
 
 function packageOption(item) {
-  return `${item.name} (осталось ${item.remaining_procedures}, ${packageTerm(item)})`;
+  const unpaid = item.payment_state === "UNPAID" ? ", не оплачен" : "";
+  return `${item.name} (осталось ${item.remaining_procedures}, ${packageTerm(item)}${unpaid})`;
 }
 
 async function loadClientPackages() {
   const request = ++packagesRequest;
   clientPackages.value = [];
-  if (!form.deduct_from_package || !form.client_id) {
+  if (!deducting.value || !form.client_id || !form.service_id) {
     packagesState.value = "idle";
     return;
   }
 
   packagesState.value = "loading";
   try {
-    const response = await api.get("/client-packages", { client_id: form.client_id, state: "ACTIVE", per_page: 100 });
+    const response = await api.get("/client-packages", {
+      client_id: form.client_id,
+      service_id: form.service_id,
+      state: "ACTIVE",
+      per_page: 100,
+    });
     if (request === packagesRequest) {
       clientPackages.value = response.data || [];
       packagesState.value = "ready";
@@ -376,9 +420,7 @@ const selectedClient = computed(
 );
 const selectedClientPhoneLink = computed(() => phoneToTelHref(selectedClient.value?.phone));
 
-// The visit as it was opened for editing.
-const savedVisit = ref(null);
-watch([() => form.client_id, () => form.deduct_from_package], loadClientPackages);
+watch([() => form.client_id, () => form.service_id, deducting], loadClientPackages);
 // A package of another client or service must not stay selected unseen.
 watch([filteredPackages, chargedPackage], () => {
   const known = [chargedPackage.value, ...filteredPackages.value].some((item) => item?.id === form.client_package_id);
@@ -654,6 +696,7 @@ async function submitVisit() {
 
   const payload = { ...form, starts_at: startsAt };
 
+  payload.deduct_from_package = deducting.value;
   if (!payload.deduct_from_package) {
     payload.client_package_id = null;
   }

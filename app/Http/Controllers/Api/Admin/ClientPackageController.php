@@ -10,36 +10,52 @@ use App\Http\Requests\Admin\ClientPackageUpdateRequest;
 use App\Http\Resources\Admin\ClientPackageResource;
 use App\Models\Client;
 use App\Models\ClientPackage;
+use App\Models\PackageOperation;
 use App\Models\PackageTemplate;
+use App\Services\Admin\CalendarService;
 use App\Services\Admin\LedgerIntent;
 use Carbon\CarbonImmutable;
+use DateTimeInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class ClientPackageController extends Controller
 {
-    /** The history is part of every answer: a package has at most as many deductions as procedures. */
     public const RELATIONS = [
         'client:id,full_name,phone,deleted_at',
         'template:id,name,service_id',
         'template.service:id,name',
+        'service:id,name',
+        'payment',
         'redemptions.visit:id,service_id,visit_status,deleted_at',
         'redemptions.visit.service:id,name',
+        'operations',
     ];
+
+    /** What a master may see: enough to choose the package in a visit. */
+    public const REDEEM_RELATIONS = ['template:id,name,service_id', 'template.service:id,name', 'service:id,name'];
 
     public function index(Request $request): AnonymousResourceCollection
     {
+        $manages = Gate::allows('manage-packages');
+        // A master gets only the usable packages of one client for one service, never the whole list.
+        $required = $manages ? 'nullable' : 'required';
         $filters = $request->validate([
+            'client_id' => [$required, 'integer', 'min:1'],
+            'service_id' => [$required, 'integer', 'min:1'],
             'state' => ['nullable', Rule::in([...PackageStatus::values(), ClientPackage::STATE_EXPIRES_SOON])],
         ]);
         $search = trim((string) $request->string('search'));
 
         $packages = ClientPackage::query()
-            ->with(self::RELATIONS)
+            ->with($manages ? self::RELATIONS : self::REDEEM_RELATIONS)
+            ->when(! $manages, static fn ($query): mixed => $query->inState(PackageStatus::ACTIVE->value))
+            ->when(isset($filters['service_id']), static fn ($query): mixed => $query->forService((int) $filters['service_id']))
             ->when(
                 $request->filled('client_id'),
                 static fn ($query): mixed => $query->where('client_id', (int) $request->integer('client_id'))
@@ -58,7 +74,7 @@ class ClientPackageController extends Controller
     }
 
     /**
-     * Records only the package: no payment is created or changed.
+     * Records only the package: no payment is created or changed, the package is unpaid until its payment is entered.
      */
     public function store(ClientPackageStoreRequest $request): ClientPackageResource
     {
@@ -68,13 +84,15 @@ class ClientPackageController extends Controller
         $package = LedgerIntent::create(ClientPackage::class, $key, [
             'client_id' => $data->clientId,
             'package_template_id' => $data->packageTemplateId,
+            'service_id' => $data->serviceId,
+            'purchased_on' => $data->purchasedOn,
             'name' => $data->name,
             'total_procedures' => $data->totalProcedures,
             'remaining_procedures' => $data->remainingProcedures,
             'purchased_amount' => $data->purchasedAmount,
             'expires_at' => $data->expiresAtUtc?->toDateTimeString(),
             'status' => PackageStatus::ACTIVE->value,
-        ], fn () => $this->ensureAssignable($data, $key, $request->boolean('allow_duplicate')));
+        ], fn (): array => $this->prepareSale($data, $key, $request->boolean('allow_duplicate')));
 
         return new ClientPackageResource($package->load(self::RELATIONS));
     }
@@ -95,6 +113,8 @@ class ClientPackageController extends Controller
                 'Пакет уже изменён или по нему прошло списание. Список обновлён, проверьте данные и повторите.'
             );
 
+            $wasCanceled = $current->status === PackageStatus::CANCELED;
+            $oldTerm = $current->expires_at;
             $expiresAt = $request->validated('expires_at');
             $current->expires_at = $expiresAt === null ? null : CarbonImmutable::parse($expiresAt)->utc();
             $current->status = match (true) {
@@ -104,7 +124,15 @@ class ClientPackageController extends Controller
                 $current->status === PackageStatus::EXPIRED && ! $current->isDirty('expires_at') => PackageStatus::EXPIRED,
                 default => PackageStatus::ACTIVE,
             };
+            $termChanged = $current->isDirty('expires_at');
             $current->save();
+
+            if ($termChanged) {
+                PackageOperation::record($current, PackageOperation::TERM_CHANGED, $this->term($oldTerm).' → '.$this->term($current->expires_at));
+            }
+            if ($wasCanceled !== ($current->status === PackageStatus::CANCELED)) {
+                PackageOperation::record($current, $wasCanceled ? PackageOperation::REOPENED : PackageOperation::CANCELED);
+            }
 
             return $current;
         }, 3);
@@ -117,11 +145,19 @@ class ClientPackageController extends Controller
         return response()->json(['message' => 'Удаление пакетов запрещено. Отмените пакет, чтобы сохранить историю.'], 409);
     }
 
+    private function term(?DateTimeInterface $at): string
+    {
+        return $at === null ? 'без срока' : 'до '.CarbonImmutable::instance($at)->setTimezone(CalendarService::TIMEZONE)->format('d.m.Y H:i');
+    }
+
     /**
      * Runs inside the assignment's transaction. The client lock makes two assignments run one after another.
+     *
+     * @return array<string, mixed> what the package takes from its template, copied so that later edits do not reach it
      */
-    private function ensureAssignable(ClientPackageData $data, string $key, bool $allowDuplicate): void
+    private function prepareSale(ClientPackageData $data, string $key, bool $allowDuplicate): array
     {
+        $snapshot = [];
         $client = Client::withTrashed()->lockForUpdate()->find($data->clientId);
         if ($client === null || $client->trashed()) {
             throw ValidationException::withMessages(['client_id' => ['Клиент архивирован или не найден.']]);
@@ -132,10 +168,25 @@ class ClientPackageController extends Controller
             if ($template === null || ! $template->is_active) {
                 throw ValidationException::withMessages(['package_template_id' => ['Шаблон отключён. Выберите действующий.']]);
             }
+            if ($template->service_id === null) {
+                throw ValidationException::withMessages(['package_template_id' => ['В старом шаблоне нет услуги. Создайте новый шаблон на одну услугу.']]);
+            }
+
+            // Valid through the end of the salon day that is duration_days after the day of purchase.
+            $expiresAt = CarbonImmutable::parse($data->purchasedOn, CalendarService::TIMEZONE)
+                ->addDays($template->duration_days)->endOfDay()->startOfSecond()->utc();
+            if ($expiresAt->isPast()) {
+                throw ValidationException::withMessages(['purchased_on' => ["Срок по шаблону ({$template->duration_days} дн.) от этой даты уже истёк."]]);
+            }
+            $snapshot = [
+                'service_id' => $template->service_id,
+                'validity_days' => $template->duration_days,
+                'expires_at' => $expiresAt,
+            ];
         }
 
         if ($allowDuplicate) {
-            return;
+            return $snapshot;
         }
 
         // The same key is not a duplicate: the insert then fails as unique and LedgerIntent returns the saved package.
@@ -158,5 +209,7 @@ class ClientPackageController extends Controller
                 $same->total_procedures
             )]]);
         }
+
+        return $snapshot;
     }
 }

@@ -19,6 +19,7 @@ class PackageRedemption extends Model
         'procedures_deducted',
         'redeemed_at',
         'note',
+        'covers_charge',
     ];
 
     /**
@@ -29,6 +30,7 @@ class PackageRedemption extends Model
         return [
             'procedures_deducted' => 'int',
             'redeemed_at' => 'datetime',
+            'covers_charge' => 'bool',
         ];
     }
 

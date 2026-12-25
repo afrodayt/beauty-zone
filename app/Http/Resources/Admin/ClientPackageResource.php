@@ -2,9 +2,12 @@
 
 namespace App\Http\Resources\Admin;
 
+use App\Models\PackageOperation;
 use App\Models\PackageRedemption;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Gate;
 
 /** @mixin \App\Models\ClientPackage */
 class ClientPackageResource extends JsonResource
@@ -28,30 +31,74 @@ class ClientPackageResource extends JsonResource
                 'id' => $this->template->id,
                 'name' => $this->template->name,
             ]),
-            // Null: not tied to a service, the package pays for any of them.
-            'service' => $this->whenLoaded('template', fn (): ?array => $this->template->service?->only(['id', 'name'])),
+            // Null: an old package sold without a service.
+            'service' => ($this->service ?? $this->template?->service)?->only(['id', 'name']),
             'name' => $this->name,
             'total_procedures' => $this->total_procedures,
             'remaining_procedures' => $this->remaining_procedures,
-            'purchased_amount' => (float) $this->purchased_amount,
             'expires_at' => $this->expires_at?->toIso8601String(),
             'status' => $this->status->value,
             'current_status' => $this->currentStatus()->value,
             'expires_soon' => $this->expiresSoon(),
             'revision' => $this->revision(),
-            'redemptions' => $this->whenLoaded('redemptions', fn () => $this->redemptions
-                ->sortByDesc('redeemed_at')->values()
-                ->map(static fn (PackageRedemption $redemption): array => [
-                    'id' => $redemption->id,
-                    'procedures_deducted' => $redemption->procedures_deducted,
-                    'redeemed_at' => $redemption->redeemed_at?->toIso8601String(),
-                    'visit_id' => $redemption->visit_id,
-                    'visit_deleted' => $redemption->visit?->trashed() ?? true,
-                    'visit_status' => $redemption->visit?->visit_status->value,
-                    'service_name' => $redemption->visit?->service?->name,
-                ])),
+            ...$this->managed(),
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),
         ];
+    }
+
+    /**
+     * Money and history, for administrators only.
+     *
+     * @return array<string, mixed>
+     */
+    private function managed(): array
+    {
+        if (Gate::denies('manage-packages') || ! $this->relationLoaded('operations')) {
+            return [];
+        }
+
+        return [
+            'purchased_amount' => (float) $this->purchased_amount,
+            'purchased_on' => $this->purchased_on?->toDateString(),
+            'validity_days' => $this->validity_days,
+            'payment_state' => $this->paymentState(),
+            'payment' => $this->payment ? [
+                'id' => $this->payment->id,
+                'paid_at' => $this->payment->paid_at?->toIso8601String(),
+                'payment_method' => $this->payment->payment_method->value,
+            ] : null,
+            'deducted_by_visits' => $this->redemptions->sum('procedures_deducted'),
+            'history' => $this->history(),
+        ];
+    }
+
+    /**
+     * The append-only log, newest first, and the deductions made before it existed.
+     */
+    private function history(): Collection
+    {
+        $logged = $this->operations->where('type', PackageOperation::DEDUCTED)->pluck('package_redemption_id')->all();
+        $old = $this->redemptions->whereNotIn('id', $logged)
+            ->sortByDesc('redeemed_at')
+            ->map(static fn (PackageRedemption $redemption): array => [
+                'key' => "r{$redemption->id}",
+                'type' => PackageOperation::DEDUCTED,
+                'procedures' => -$redemption->procedures_deducted,
+                'remaining_after' => null,
+                'visit_id' => $redemption->visit_id,
+                'visit_starts_at' => $redemption->redeemed_at?->toIso8601String(),
+                'service_name' => $redemption->visit?->service?->name,
+                'note' => 'Списано до ведения журнала',
+                'user_name' => null,
+                'created_at' => null,
+            ]);
+
+        return $this->operations->sortByDesc('id')->map(static fn (PackageOperation $operation): array => [
+            'key' => "o{$operation->id}",
+            ...$operation->only(['type', 'procedures', 'remaining_after', 'visit_id', 'service_name', 'note', 'user_name']),
+            'visit_starts_at' => $operation->visit_starts_at?->toIso8601String(),
+            'created_at' => $operation->created_at?->toIso8601String(),
+        ])->values()->concat($old->values());
     }
 }

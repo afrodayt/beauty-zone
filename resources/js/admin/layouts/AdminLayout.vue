@@ -70,6 +70,7 @@ const navItems = [
         { to: "/services", label: "Справочник услуг", icon: "bi-list-task" },
         { to: "/users", label: "Пользователи", icon: "bi-people-fill" },
 
+        { to: "/packages", label: "Пакеты", icon: "bi-box-seam" },
         { to: "/products", label: "Товары", icon: "bi-bag" },
         { to: "/reservations", label: "Резервы", icon: "bi-bag-check" },
       ]
@@ -77,7 +78,6 @@ const navItems = [
   { to: "/clients", label: "Клиенты", icon: "bi-people" },
   { to: "/calendar", label: "Календарь", icon: "bi-calendar3" },
   { to: "/visits/new", label: "Визит", icon: "bi-journal-plus" },
-  { to: "/packages", label: "Пакеты", icon: "bi-box-seam" },
   { to: "/devices", label: "Оборудование", icon: "bi-cpu" },
   { to: "/stats", label: "Отчеты", icon: "bi-bar-chart" },
   { to: "/finance", label: "Финансы", icon: "bi-cash-stack" },

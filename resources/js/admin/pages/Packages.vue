@@ -1,5 +1,8 @@
 <template>
-  <div class="row g-4">
+  <div v-if="!isAdmin" class="alert alert-info">
+    Пакетами управляет администратор. Списать процедуру можно в визите: статус «Пришел» и отметка о списании.
+  </div>
+  <div v-else class="row g-4">
     <div class="col-12">
       <div class="card shadow-sm">
         <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
@@ -51,6 +54,13 @@
           show-client
           :empty-text="packages.loading ? 'Загрузка…' : 'Пакетов не найдено'">
           <template #actions="{ item }">
+            <button
+              v-if="item.payment_state === 'UNPAID' && item.current_status !== 'CANCELED'"
+              type="button"
+              class="btn btn-sm btn-success"
+              @click="paymentModal.open(item)">
+              Принять оплату
+            </button>
             <button type="button" class="btn btn-sm btn-outline-primary" @click="editModal.open(item)">Изменить</button>
           </template>
         </ClientPackageList>
@@ -98,7 +108,7 @@
                 <span v-if="!item.is_active" class="badge text-bg-secondary ms-1">Отключён</span>
               </div>
               <small class="d-block text-secondary">
-                {{ item.service ? `Услуга: ${item.service.name}` : "Любая услуга" }} · процедур:
+                {{ item.service ? `Услуга: ${item.service.name}` : "Старый шаблон без услуги" }} · процедур:
                 {{ item.procedure_count }} · {{ formatMoney(item.price) }} EUR · {{ item.duration_days }} дн. ·
                 назначено: {{ item.client_packages_count }}
               </small>
@@ -128,8 +138,9 @@
     </div>
 
     <PackageTemplateModal ref="templateModal" :services="services" @saved="loadTemplates()" />
-    <PackageAssignModal ref="assignModal" @saved="reloadAll" />
+    <PackageAssignModal ref="assignModal" :services="services" @saved="reloadAll" />
     <PackageEditModal ref="editModal" @saved="loadPackages()" />
+    <PackagePaymentModal ref="paymentModal" @saved="loadPackages()" />
   </div>
 </template>
 
@@ -138,6 +149,7 @@ import { onMounted, reactive, ref } from "vue";
 import ClientPackageList from "../components/ClientPackageList.vue";
 import PackageAssignModal from "../components/PackageAssignModal.vue";
 import PackageEditModal from "../components/PackageEditModal.vue";
+import PackagePaymentModal from "../components/PackagePaymentModal.vue";
 import PackageTemplateModal from "../components/PackageTemplateModal.vue";
 import PagerBar from "../components/PagerBar.vue";
 import { api } from "../services/api";
@@ -147,6 +159,10 @@ import { PACKAGE_STATES } from "../services/packages";
 const templateModal = ref(null);
 const assignModal = ref(null);
 const editModal = ref(null);
+const paymentModal = ref(null);
+
+// Convenience only: the server refuses a master.
+const isAdmin = window.__ADMIN_USER__?.role === "ADMIN";
 
 const services = ref([]);
 const filters = reactive({ search: "", state: "" });
@@ -226,6 +242,9 @@ async function toggleTemplate(item) {
 }
 
 onMounted(() => {
+  if (!isAdmin) {
+    return;
+  }
   reloadAll();
   api
     .get("/meta")

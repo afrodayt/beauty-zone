@@ -136,6 +136,10 @@
               <div class="col-md-6">
                 <div class="text-secondary">Баланс</div>
                 <div class="fw-semibold">{{ formatMoney(payload.client?.balance_eur) }} EUR</div>
+                <div class="text-secondary">Без оплат пакетов и визитов по ним</div>
+                <div v-if="unpaidPackages" class="text-danger fw-semibold" data-test="unpaid">
+                  Не оплачено за пакеты: {{ formatMoney(unpaidPackages) }} EUR
+                </div>
               </div>
               <div class="col-md-6">
                 <div class="text-secondary">Последний визит</div>
@@ -321,6 +325,11 @@ const historyBusy = reactive({ visits: false, payments: false, inquiries: false 
 const loaded = computed(() => !!payload.client && Number(payload.client.id) === clientId.value && !!form.revision);
 const canSave = computed(
   () => loaded.value && !payload.client.is_archived && !loading.value && !saving.value && !conflict.value
+);
+const unpaidPackages = computed(() =>
+  payload.packages
+    .filter((item) => item.payment_state === "UNPAID" && item.current_status !== "CANCELED")
+    .reduce((sum, item) => sum + item.purchased_amount, 0)
 );
 const phoneLink = computed(() => phoneToTelHref(form.phone));
 

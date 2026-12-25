@@ -4,10 +4,12 @@ namespace App\Services\Admin;
 
 use App\DTO\Admin\VisitData;
 use App\Enums\PackageStatus;
+use App\Enums\PaymentMethod;
 use App\Enums\VisitStatus;
 use App\Models\Client;
 use App\Models\ClientPackage;
 use App\Models\Device;
+use App\Models\PackageOperation;
 use App\Models\PackageRedemption;
 use App\Models\Payment;
 use App\Models\Service;
@@ -56,9 +58,11 @@ class VisitService
                 $this->ensureNoConflict($data, $devices->get($deviceId), $minutes);
             }
 
-            $visit = Visit::query()->create($this->attributes($data, $deviceId, $minutes));
+            $deduct = $data->deductFromPackage && $data->visitStatus === VisitStatus::ARRIVED;
+            $this->ensurePackageMethodIsUsed($data, $deduct, null);
+            $visit = Visit::query()->create($this->attributes($data, $deviceId, $minutes, $deduct));
 
-            $this->syncPackageRedemption($visit, $data);
+            $this->syncPackageRedemption($visit, $data, $deduct, true);
             $this->refreshClientLastVisit($visit->client_id);
 
             return $visit->fresh(self::LOADED_RELATIONS);
@@ -136,9 +140,13 @@ class VisitService
                 $this->ensureNoConflict($data, $devices->get($deviceId), $minutes, $visit->id);
             }
 
-            $visit->fill($this->attributes($data, $deviceId, $minutes))->save();
+            $statusChanged = $visit->visit_status !== $data->visitStatus;
+            $deduct = $data->deductFromPackage
+                && ($data->visitStatus === VisitStatus::ARRIVED || (! $statusChanged && $this->hasRedemption($visit)));
+            $this->ensurePackageMethodIsUsed($data, $deduct, $visit);
+            $visit->fill($this->attributes($data, $deviceId, $minutes, $deduct))->save();
 
-            $this->syncPackageRedemption($visit, $data);
+            $this->syncPackageRedemption($visit, $data, $deduct, $statusChanged && $data->visitStatus === VisitStatus::ARRIVED);
             foreach (array_unique([$expectedClientId, $visit->client_id]) as $clientId) {
                 $this->refreshClientLastVisit($clientId);
             }
@@ -157,7 +165,7 @@ class VisitService
             $visit = Visit::query()->lockForUpdate()->findOrFail($visit->id);
             abort_if(! $visit->starts_at->equalTo($expectedStart), 409, 'Время визита уже изменено. Откройте актуальный визит.');
             abort_if($visit->client_id !== $expectedClientId, 409, 'Клиент визита уже изменён. Откройте актуальный визит.');
-            $this->revertRedemptionIfExists($visit);
+            $this->revertRedemptionIfExists($visit, 'Визит удалён');
             $visit->delete();
             $this->refreshClientLastVisit($visit->client_id);
         }, self::TRANSACTION_ATTEMPTS);
@@ -166,7 +174,7 @@ class VisitService
     /**
      * @return array<string, mixed>
      */
-    private function attributes(VisitData $data, ?int $deviceId, int $minutes): array
+    private function attributes(VisitData $data, ?int $deviceId, int $minutes, bool $deduct): array
     {
         return [
             'client_id' => $data->clientId,
@@ -174,15 +182,45 @@ class VisitService
             'duration_minutes' => $minutes,
             'device_id' => $deviceId,
             'master_id' => $data->masterId,
-            'client_package_id' => $data->clientPackageId,
+            'client_package_id' => $deduct ? $data->clientPackageId : null,
             'zone' => $data->zone,
             'starts_at' => $data->startsAtUtc,
             'price' => $data->price,
             'payment_method' => $data->paymentMethod,
             'visit_status' => $data->visitStatus,
             'master_comment' => $data->masterComment,
-            'deduct_from_package' => $data->deductFromPackage,
+            'deduct_from_package' => $deduct,
         ];
+    }
+
+    /**
+     * A procedure is deducted only for a client who has arrived. Before this rule it could also be taken from a
+     * visit in another status; such a deduction stays while the status does, and is returned when it changes.
+     */
+    private function hasRedemption(Visit $visit): bool
+    {
+        return PackageRedemption::query()->where('visit_id', $visit->id)->lockForUpdate()->first(['id']) !== null;
+    }
+
+    /**
+     * An arrived visit marked as paid by a package without taking a procedure would look settled for nothing.
+     * Visits already saved like that stay editable.
+     */
+    private function ensurePackageMethodIsUsed(VisitData $data, bool $deduct, ?Visit $saved): void
+    {
+        if ($deduct || $data->visitStatus !== VisitStatus::ARRIVED || $data->paymentMethod !== PaymentMethod::PACKAGE) {
+            return;
+        }
+
+        $unchanged = $saved?->visit_status === VisitStatus::ARRIVED
+            && $saved->payment_method === PaymentMethod::PACKAGE
+            && ! $this->hasRedemption($saved);
+
+        if (! $unchanged) {
+            throw ValidationException::withMessages([
+                'payment_method' => ['Метод «Пакет» требует списания. Отметьте «Списать процедуру из пакета» или выберите другой метод.'],
+            ]);
+        }
     }
 
     private function ensureServiceActive(Service $service): void
@@ -339,15 +377,19 @@ class VisitService
         ]);
     }
 
-    private function syncPackageRedemption(Visit $visit, VisitData $data): void
+    private function syncPackageRedemption(Visit $visit, VisitData $data, bool $deduct, bool $justArrived): void
     {
-        if ($data->deductFromPackage && $this->keepRedemption($visit, $data)) {
+        if ($deduct && $this->keepRedemption($visit, $data, $justArrived)) {
             return;
         }
 
-        $this->revertRedemptionIfExists($visit);
+        $this->revertRedemptionIfExists($visit, match (true) {
+            $data->visitStatus !== VisitStatus::ARRIVED => 'Визит не состоялся или ещё не проведён',
+            ! $deduct => 'Отметка о списании снята',
+            default => 'В визите изменён пакет, клиент или услуга',
+        });
 
-        if (! $data->deductFromPackage) {
+        if (! $deduct) {
             return;
         }
 
@@ -380,6 +422,12 @@ class VisitService
             ]);
         }
 
+        if ($package->expires_at !== null && $data->startsAtUtc->gt($package->expires_at)) {
+            throw ValidationException::withMessages([
+                'client_package_id' => ['Визит позже срока действия пакета.'],
+            ]);
+        }
+
         if ($package->remaining_procedures <= 0) {
             throw ValidationException::withMessages([
                 'client_package_id' => ['В пакете закончились процедуры.'],
@@ -406,20 +454,44 @@ class VisitService
         }
         $package->save();
 
-        PackageRedemption::query()->create([
+        $this->settleByPackage($visit);
+
+        $redemption = PackageRedemption::query()->create([
             'client_package_id' => $package->id,
             'visit_id' => $visit->id,
             'procedures_deducted' => 1,
             'redeemed_at' => $data->startsAtUtc,
             'note' => 'Auto redemption on visit save',
+            'covers_charge' => true,
         ]);
+        PackageOperation::record($package, PackageOperation::DEDUCTED, null, $redemption, $this->serviceName($visit));
+    }
+
+    /**
+     * The package pays for the visit, so there must be no money for the same visit. The visit row is locked, and a
+     * payment locks it too before it is linked.
+     */
+    private function settleByPackage(Visit $visit): void
+    {
+        if (Payment::query()->where('visit_id', $visit->id)->lockForUpdate()->first(['id']) !== null) {
+            throw ValidationException::withMessages([
+                'client_package_id' => ['К визиту уже привязана оплата. Списать за него ещё и пакет нельзя.'],
+            ]);
+        }
+
+        $visit->update(['payment_method' => PaymentMethod::PACKAGE]);
+    }
+
+    private function serviceName(Visit $visit): ?string
+    {
+        return Service::withTrashed()->whereKey($visit->service_id)->value('name');
     }
 
     /**
      * An edit of a visit that already took a procedure from the same package leaves the balance alone, also when
      * the package has expired or was canceled since. Another client or service is checked as a new deduction.
      */
-    private function keepRedemption(Visit $visit, VisitData $data): bool
+    private function keepRedemption(Visit $visit, VisitData $data, bool $justArrived): bool
     {
         $redemption = PackageRedemption::query()->where('visit_id', $visit->id)->lockForUpdate()->first();
 
@@ -435,12 +507,21 @@ class VisitService
             return false;
         }
 
-        $redemption->update(['redeemed_at' => $data->startsAtUtc]);
+        $redemption->redeemed_at = $data->startsAtUtc;
+        if ($justArrived && ! $redemption->covers_charge) {
+            // Taken before the client came, under the old rule. The visit is held now, so the new accounting applies.
+            $this->settleByPackage($visit);
+            $redemption->covers_charge = true;
+        }
+        if ($redemption->covers_charge && $visit->payment_method !== PaymentMethod::PACKAGE) {
+            $visit->update(['payment_method' => PaymentMethod::PACKAGE]);
+        }
+        $redemption->save();
 
         return true;
     }
 
-    private function revertRedemptionIfExists(Visit $visit): void
+    private function revertRedemptionIfExists(Visit $visit, string $reason): void
     {
         $redemption = PackageRedemption::query()
             ->where('visit_id', $visit->id)
@@ -463,6 +544,11 @@ class VisitService
             }
 
             $package->save();
+            // The visit may name another service by now: the log keeps the one of the deduction.
+            $serviceName = PackageOperation::query()->where('package_redemption_id', $redemption->id)
+                ->where('type', PackageOperation::DEDUCTED)->value('service_name')
+                ?? Service::withTrashed()->whereKey($visit->getPrevious()['service_id'] ?? $visit->service_id)->value('name');
+            PackageOperation::record($package, PackageOperation::RETURNED, $reason, $redemption, $serviceName);
         }
 
         $redemption->delete();

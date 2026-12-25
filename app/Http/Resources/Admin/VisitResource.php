@@ -57,6 +57,7 @@ class VisitResource extends JsonResource
                 'id' => $this->packageRedemption->id,
                 'procedures_deducted' => $this->packageRedemption->procedures_deducted,
                 'redeemed_at' => $this->packageRedemption->redeemed_at?->toIso8601String(),
+                'covers_charge' => $this->packageRedemption->covers_charge,
             ] : null),
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),

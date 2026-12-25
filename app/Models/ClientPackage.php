@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class ClientPackage extends Model
@@ -26,10 +27,13 @@ class ClientPackage extends Model
     protected $fillable = [
         'client_id',
         'package_template_id',
+        'service_id',
         'name',
         'total_procedures',
         'remaining_procedures',
         'purchased_amount',
+        'purchased_on',
+        'validity_days',
         'expires_at',
         'status',
     ];
@@ -43,6 +47,8 @@ class ClientPackage extends Model
             'total_procedures' => 'int',
             'remaining_procedures' => 'int',
             'purchased_amount' => 'decimal:2',
+            'purchased_on' => 'date:Y-m-d',
+            'validity_days' => 'int',
             'expires_at' => 'datetime',
             'status' => PackageStatus::class,
         ];
@@ -91,13 +97,34 @@ class ClientPackage extends Model
     }
 
     /**
-     * A package sold from a template with a service pays only for that service; any other one pays for all.
+     * A package pays for one service. Packages sold before this rule may have none and go on as they were sold.
      */
     public function covers(int $serviceId): bool
     {
-        $own = $this->template?->service_id;
+        $own = $this->service_id ?? $this->template?->service_id;
 
         return $own === null || $own === $serviceId;
+    }
+
+    public function scopeForService(Builder $query, int $serviceId): void
+    {
+        $query->where(static fn (Builder $any) => $any->where('service_id', $serviceId)
+            ->orWhere(static fn (Builder $old) => $old->whereNull('service_id')
+                ->whereDoesntHave('template', static fn (Builder $template) => $template
+                    ->whereNotNull('service_id')->where('service_id', '!=', $serviceId))));
+    }
+
+    /**
+     * LEGACY: sold before payments were linked to packages, nothing is known and nothing is guessed.
+     */
+    public function paymentState(): string
+    {
+        return match (true) {
+            $this->purchased_on === null => 'LEGACY',
+            $this->payment !== null => 'PAID',
+            (float) $this->purchased_amount === 0.0 => 'FREE',
+            default => 'UNPAID',
+        };
     }
 
     /** Includes the balance, so an edit never overwrites a deduction made meanwhile. */
@@ -117,6 +144,21 @@ class ClientPackage extends Model
     public function template(): BelongsTo
     {
         return $this->belongsTo(PackageTemplate::class, 'package_template_id')->withTrashed();
+    }
+
+    public function service(): BelongsTo
+    {
+        return $this->belongsTo(Service::class)->withTrashed();
+    }
+
+    public function payment(): HasOne
+    {
+        return $this->hasOne(Payment::class);
+    }
+
+    public function operations(): HasMany
+    {
+        return $this->hasMany(PackageOperation::class);
     }
 
     public function redemptions(): HasMany

@@ -9,6 +9,8 @@ readonly class ClientPackageData
     public function __construct(
         public int $clientId,
         public ?int $packageTemplateId,
+        public ?int $serviceId,
+        public string $purchasedOn,
         public string $name,
         public int $totalProcedures,
         public int $remainingProcedures,
@@ -24,6 +26,8 @@ readonly class ClientPackageData
         return new self(
             clientId: (int) $data['client_id'],
             packageTemplateId: isset($data['package_template_id']) ? (int) $data['package_template_id'] : null,
+            serviceId: isset($data['service_id']) ? (int) $data['service_id'] : null,
+            purchasedOn: (string) $data['purchased_on'],
             name: (string) $data['name'],
             totalProcedures: (int) $data['total_procedures'],
             remainingProcedures: (int) $data['remaining_procedures'],

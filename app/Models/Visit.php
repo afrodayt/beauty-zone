@@ -58,6 +58,10 @@ class Visit extends Model
         return $this->starts_at->toImmutable()->addMinutes($this->duration_minutes);
     }
 
+    /** Settled by a package: shown in the accrued value, never charged to the client's balance. */
+    public const COVERED_SQL = 'EXISTS (SELECT 1 FROM package_redemptions
+        WHERE package_redemptions.visit_id = visits.id AND package_redemptions.covers_charge = 1)';
+
     public function client(): BelongsTo
     {
         return $this->belongsTo(Client::class)->withTrashed();

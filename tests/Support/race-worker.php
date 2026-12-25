@@ -20,6 +20,7 @@ use App\Services\Admin\MasterScheduleService;
 use App\Services\Admin\VisitService;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Routing\Redirector;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\RaceDatabase;
 
@@ -28,6 +29,8 @@ require __DIR__.'/../../vendor/autoload.php';
 $app = require __DIR__.'/../../bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
 RaceDatabase::connect();
+// Package payments are for administrators, and the package log names the user.
+Auth::setUser(User::query()->where('role', 'ADMIN')->firstOrFail());
 
 [, $waiterId, $visit, $readyPath] = $argv;
 

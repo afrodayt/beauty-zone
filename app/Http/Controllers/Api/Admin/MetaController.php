@@ -16,6 +16,7 @@ use App\Models\PackageTemplate;
 use App\Models\Service;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Gate;
 
 class MetaController extends Controller
 {
@@ -41,8 +42,9 @@ class MetaController extends Controller
                 ->where(static fn ($query) => $query->where('role', UserRole::MASTER->value)
                     ->orWhere('is_bookable', true)->orWhereHas('visits'))
                 ->orderBy('name')->get(),
-            'package_templates' => PackageTemplate::query()->select(['id', 'name', 'procedure_count', 'price'])->where('is_active', true)->orderBy('name')->get(),
-            'active_packages' => ClientPackage::query()
+            // Prices and all sold packages are for administrators; a master asks for the packages of one visit.
+            'package_templates' => Gate::denies('manage-packages') ? [] : PackageTemplate::query()->select(['id', 'name', 'procedure_count', 'price'])->where('is_active', true)->orderBy('name')->get(),
+            'active_packages' => Gate::denies('manage-packages') ? [] : ClientPackage::query()
                 ->select(['id', 'client_id', 'name', 'remaining_procedures', 'expires_at'])
                 ->where('status', PackageStatus::ACTIVE->value)
                 ->where('remaining_procedures', '>', 0)

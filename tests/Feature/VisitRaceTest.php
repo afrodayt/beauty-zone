@@ -238,7 +238,7 @@ class VisitRaceTest extends TestCase
     {
         $package = ClientPackage::query()->create(['client_id' => $this->workerVisit['client_id'], 'name' => 'Pack',
             'total_procedures' => 5, 'remaining_procedures' => 1, 'purchased_amount' => 0, 'status' => 'ACTIVE']);
-        $deduct = [...$this->workerVisit, 'client_package_id' => $package->id, 'deduct_from_package' => true];
+        $deduct = [...$this->workerVisit, 'client_package_id' => $package->id, 'deduct_from_package' => true, 'visit_status' => 'ARRIVED'];
         $this->startWorker('book', $deduct);
 
         $this->postJson('/api/admin/visits', [...$deduct, 'starts_at' => '2027-01-15T15:00:00Z'])
@@ -246,6 +246,7 @@ class VisitRaceTest extends TestCase
 
         $this->assertOnlyTheWorkerBooked();
         $this->assertDatabaseCount('package_redemptions', 1);
+        $this->assertDatabaseCount('package_operations', 1);
         $this->assertDatabaseHas('client_packages', ['id' => $package->id, 'remaining_procedures' => 0, 'status' => 'EXHAUSTED']);
     }
 
@@ -267,9 +268,49 @@ class VisitRaceTest extends TestCase
         $this->assertDatabaseCount('client_packages', 1);
     }
 
+    public function test_two_administrators_cannot_pay_one_package_twice(): void
+    {
+        $payment = $this->packagePayment();
+        $this->startWorker('payment', $payment);
+        $this->postJson('/api/admin/payments', [...$payment, 'idempotency_key' => (string) Str::uuid()])
+            ->assertUnprocessable()->assertJsonValidationErrors('client_package_id');
+        $this->assertWorkerCommitted('PAID');
+        $this->assertDatabaseCount('payments', 1);
+    }
+
+    public function test_a_package_payment_retried_at_the_same_time_is_saved_once(): void
+    {
+        $payment = $this->packagePayment();
+        $this->startWorker('payment', $payment);
+        $id = $this->postJson('/api/admin/payments', $payment)->assertSuccessful()->json('data.id');
+        $this->assertWorkerCommitted('PAID');
+        $this->assertSame($id, Payment::query()->sole()->id);
+    }
+
+    public function test_two_cancellations_of_one_visit_return_one_procedure(): void
+    {
+        $id = $this->postJson('/api/admin/client-packages', $this->package())->assertSuccessful()->json('data.id');
+        $body = [...$this->workerVisit, 'client_package_id' => $id, 'deduct_from_package' => true, 'visit_status' => 'ARRIVED'];
+        $visit = $this->postJson('/api/admin/visits', $body)->assertOk()->json('data.id');
+        $this->startWorker('reassign', ['visit_id' => $visit, ...$body, 'visit_status' => 'CANCELED']);
+        $this->putJson("/api/admin/visits/{$visit}", [...$body, 'visit_status' => 'CANCELED'])->assertOk();
+        $this->assertWorkerCommitted('REASSIGNED');
+        $this->assertSame(5, ClientPackage::query()->sole()->remaining_procedures);
+        $this->assertSame(['DEDUCTED', 'RETURNED'], DB::table('package_operations')->orderBy('id')->pluck('type')->all());
+    }
+
+    private function packagePayment(): array
+    {
+        $id = $this->postJson('/api/admin/client-packages', $this->package())->assertSuccessful()->json('data.id');
+
+        return [...$this->payment(0), 'visit_id' => null, 'client_package_id' => $id, 'amount' => 100];
+    }
+
     private function package(): array
     {
         return [
+            'service_id' => $this->laser->id,
+            'purchased_on' => now('Europe/Bratislava')->toDateString(),
             'idempotency_key' => (string) Str::uuid(),
             'client_id' => $this->workerVisit['client_id'],
             'name' => 'Pack',
