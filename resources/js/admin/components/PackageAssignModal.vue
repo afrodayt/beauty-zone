@@ -125,6 +125,7 @@ import { api } from "../services/api";
 import { pushFlash } from "../services/flash";
 import { ledgerIntent, saveLedgerIntent } from "../services/ledgerIntent";
 import { lastValidDay } from "../services/packages";
+import { loadAllPages } from "../services/pages";
 import { salonInputToUtcIso, salonToday } from "../services/salonTime";
 import BaseModal from "./BaseModal.vue";
 
@@ -209,10 +210,9 @@ function open() {
     reset();
   }
   modalRef.value.open();
-  api
-    .get("/package-templates", { active: 1, per_page: 100 })
+  loadAllPages(api.get, "/package-templates", { active: 1 })
     // An old template without a service can no longer be sold.
-    .then((response) => (templates.value = (response.data || []).filter((item) => item.service_id)))
+    .then((items) => (templates.value = items.filter((item) => item.service_id)))
     .catch(() => {});
 }
 

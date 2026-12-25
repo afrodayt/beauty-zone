@@ -35,7 +35,7 @@ class PackageOperation extends Model
      */
     protected function casts(): array
     {
-        return ['procedures' => 'int', 'remaining_after' => 'int', 'visit_starts_at' => 'datetime'];
+        return ['procedures' => 'int', 'remaining_after' => 'int', 'visit_starts_at' => 'datetime', 'deducted_at' => 'datetime'];
     }
 
     /**
@@ -62,6 +62,7 @@ class PackageOperation extends Model
             'visit_id' => $redemption?->visit_id,
             'package_redemption_id' => $redemption?->id,
             'visit_starts_at' => $redemption?->redeemed_at,
+            'deducted_at' => $type === self::RETURNED ? $redemption->created_at : null,
             'service_name' => $serviceName,
             'note' => $note,
             'user_id' => $user?->id,

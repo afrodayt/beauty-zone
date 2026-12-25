@@ -115,7 +115,7 @@ class ClientController extends Controller
             ->latest('starts_at')->orderByDesc('id')
             ->paginate(self::HISTORY_PAGE_SIZE, ['*'], 'visits_page', max(1, $request->integer('visits_page', 1)));
 
-        $payments = $client->payments()
+        $payments = $client->payments()->visibleToUser()
             ->with('visit:id,starts_at')
             ->latest('paid_at')->orderByDesc('id')
             ->paginate(self::HISTORY_PAGE_SIZE, ['*'], 'payments_page', max(1, $request->integer('payments_page', 1)));

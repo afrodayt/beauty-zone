@@ -192,8 +192,16 @@
                 возвращаются.
               </div>
             </div>
+            <div v-if="conflict" class="col-12">
+              <div class="alert alert-danger mb-0" role="alert" data-test="conflict">
+                {{ conflict }}
+                <button type="button" class="btn btn-sm btn-outline-danger d-block mt-2" @click="loadVisit">
+                  Открыть актуальный визит
+                </button>
+              </div>
+            </div>
             <div class="col-12 d-flex gap-2">
-              <button class="btn btn-primary" type="submit" :disabled="saving">
+              <button class="btn btn-primary" type="submit" :disabled="saving || Boolean(conflict)">
                 {{ isEdit ? "Сохранить" : "Создать" }}
               </button>
               <RouterLink v-if="inquiry" class="btn btn-outline-secondary" to="/inquiries">Отмена</RouterLink>
@@ -236,6 +244,7 @@ import { pushFlash } from "../services/flash";
 import { formatInquiryDate, inquiryPrice, inquiryStatus } from "../services/inquiries";
 import { enumLabel } from "../services/labels";
 import { packageFits, packageTerm } from "../services/packages";
+import { loadAllPages } from "../services/pages";
 import { phoneToTelHref } from "../services/phone";
 import { formatSalonDateTime, salonInputToUtcIso, toSalonInput } from "../services/salonTime";
 import { createStaleGuard } from "../services/staleGuard";
@@ -310,6 +319,8 @@ const visitStatuses = computed(() =>
 
 // The visit as it was opened for editing.
 const savedVisit = ref(null);
+// Somebody else saved it since: the draft stays on the screen, but only the current version can be edited.
+const conflict = ref("");
 
 // Usable packages of the chosen client. The common list in /meta is limited and may miss them.
 const clientPackages = ref([]);
@@ -327,8 +338,9 @@ const chargedPackage = computed(() => {
     : null;
 });
 
+// A new deduction is only for a client who has arrived.
 const filteredPackages = computed(() =>
-  clientPackages.value.filter(
+  (form.visit_status === "ARRIVED" ? clientPackages.value : []).filter(
     (item) => item.id !== chargedPackage.value?.id && packageFits(item, form.client_id, form.service_id)
   )
 );
@@ -348,11 +360,12 @@ const packageHint = computed(() => {
     : "Загрузка пакетов…";
 });
 
-// Before the current rule a procedure could be taken from a visit in any status: it stays while the status does.
+// Before the current rule a procedure could be taken from a visit in any status. That very deduction stays while the
+// status, client and service do.
 const canDeduct = computed(
   () =>
     form.visit_status === "ARRIVED" ||
-    Boolean(savedVisit.value?.package_redemption && savedVisit.value.visit_status === form.visit_status)
+    Boolean(chargedPackage.value && savedVisit.value.visit_status === form.visit_status)
 );
 const deducting = computed(() => canDeduct.value && form.deduct_from_package);
 // Taken before the current accounting: such a visit stays charged as it was until its status changes.
@@ -396,14 +409,13 @@ async function loadClientPackages() {
 
   packagesState.value = "loading";
   try {
-    const response = await api.get("/client-packages", {
+    const items = await loadAllPages(api.get, "/client-packages", {
       client_id: form.client_id,
       service_id: form.service_id,
       state: "ACTIVE",
-      per_page: 100,
     });
     if (request === packagesRequest) {
-      clientPackages.value = response.data || [];
+      clientPackages.value = items;
       packagesState.value = "ready";
     }
   } catch {
@@ -666,6 +678,7 @@ async function loadVisit() {
   }
 
   savedVisit.value = visit;
+  conflict.value = "";
   Object.assign(form, {
     client_id: visit.client_id,
     service_id: visit.service_id,
@@ -712,10 +725,18 @@ async function submitVisit() {
     }
 
     if (editing) {
-      await api.put(`/visits/${route.params.id}`, payload);
+      await api.put(`/visits/${route.params.id}`, { ...payload, revision: savedVisit.value?.revision });
     } else {
       await api.post("/visits", payload);
     }
+  } catch (error) {
+    if (!editing || error.response?.status !== 409) {
+      throw error;
+    }
+    if (isCurrent()) {
+      conflict.value = error.response.data?.message || "Визит уже изменён. Откройте актуальную версию.";
+    }
+    return;
   } finally {
     // The next form has its own saving state.
     if (isCurrent()) {
@@ -770,6 +791,7 @@ watch([() => route.params.id, () => route.query.inquiry], async () => {
 
   saving.value = false;
   savedVisit.value = null;
+  conflict.value = "";
   masterUnavailableHint.value = "";
   inquiry.value = null;
   inquiryError.value = "";

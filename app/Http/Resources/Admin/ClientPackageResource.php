@@ -4,6 +4,7 @@ namespace App\Http\Resources\Admin;
 
 use App\Models\PackageOperation;
 use App\Models\PackageRedemption;
+use DateTimeInterface;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Collection;
@@ -79,20 +80,28 @@ class ClientPackageResource extends JsonResource
     private function history(): Collection
     {
         $logged = $this->operations->where('type', PackageOperation::DEDUCTED)->pluck('package_redemption_id')->all();
-        $old = $this->redemptions->whereNotIn('id', $logged)
-            ->sortByDesc('redeemed_at')
-            ->map(static fn (PackageRedemption $redemption): array => [
-                'key' => "r{$redemption->id}",
-                'type' => PackageOperation::DEDUCTED,
-                'procedures' => -$redemption->procedures_deducted,
-                'remaining_after' => null,
-                'visit_id' => $redemption->visit_id,
-                'visit_starts_at' => $redemption->redeemed_at?->toIso8601String(),
-                'service_name' => $redemption->visit?->service?->name,
-                'note' => 'Списано до ведения журнала',
-                'user_name' => null,
-                'created_at' => null,
-            ]);
+        $before = static fn (int $id, int $procedures, int $visitId, ?DateTimeInterface $startsAt, ?string $service, ?DateTimeInterface $recordedAt): array => [
+            'key' => "r{$id}",
+            'type' => PackageOperation::DEDUCTED,
+            'procedures' => -$procedures,
+            'remaining_after' => null,
+            'visit_id' => $visitId,
+            'visit_starts_at' => $startsAt?->format(DATE_ATOM),
+            'service_name' => $service,
+            'note' => 'Списано до ведения журнала, автор не записан',
+            'user_name' => null,
+            'created_at' => $recordedAt?->format(DATE_ATOM),
+        ];
+        $old = $this->redemptions->toBase()->whereNotIn('id', $logged)
+            ->map(static fn (PackageRedemption $row): array => $before(
+                $row->id, $row->procedures_deducted, $row->visit_id, $row->redeemed_at, $row->visit?->service?->name, $row->created_at
+            ))
+            // Returned since: the row is gone, its return holds the copy.
+            ->concat($this->operations->toBase()->where('type', PackageOperation::RETURNED)->whereNotIn('package_redemption_id', $logged)
+                ->map(static fn (PackageOperation $row): array => $before(
+                    $row->package_redemption_id, $row->procedures, $row->visit_id, $row->visit_starts_at, $row->service_name, $row->deducted_at
+                )))
+            ->sortByDesc('visit_starts_at');
 
         return $this->operations->sortByDesc('id')->map(static fn (PackageOperation $operation): array => [
             'key' => "o{$operation->id}",

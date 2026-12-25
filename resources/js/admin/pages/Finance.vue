@@ -184,6 +184,11 @@
                   }}
                 </td>
               </tr>
+              <tr v-if="!isAdmin">
+                <td colspan="5" class="text-secondary">
+                  Оплаты пакетов входят в итоги, но в списке их видит только администратор.
+                </td>
+              </tr>
               <tr v-if="!payments.length">
                 <td colspan="5" class="text-center text-secondary py-3">
                   {{ loaded ? "Нет платежей" : "Данные не загружены" }}
@@ -283,6 +288,8 @@ const expenseForm = reactive({
   date: today,
   note: "",
 });
+
+const isAdmin = window.__ADMIN_USER__?.role === "ADMIN";
 
 // "Package" is not money received; the server refuses it for new payments.
 const moneyMethods = computed(() => meta.enums.payment_methods.filter((method) => method !== "PACKAGE"));

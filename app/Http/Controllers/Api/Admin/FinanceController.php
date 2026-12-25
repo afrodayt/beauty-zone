@@ -21,9 +21,12 @@ class FinanceController extends Controller
         $period = FinancePeriod::fromRequest($request);
 
         $summary = $this->financeService->summary($period);
-        $payments = Payment::query()
+        // The totals are of the whole salon; the rows leave out what the user may not see.
+        $visible = Payment::query()->visibleToUser()
+            ->where('paid_at', '>=', $period->startUtc())->where('paid_at', '<', $period->endUtc());
+        $paymentsTotal = $visible->count();
+        $payments = $visible
             ->with('client:id,full_name,phone')
-            ->where('paid_at', '>=', $period->startUtc())->where('paid_at', '<', $period->endUtc())
             ->latest('paid_at')->orderByDesc('id')
             ->limit(50)
             ->get();
@@ -37,7 +40,7 @@ class FinanceController extends Controller
             'period' => $period->data(),
             'summary' => $summary,
             'payments' => PaymentResource::collection($payments),
-            'payments_total' => $summary['checks_count'],
+            'payments_total' => $paymentsTotal,
             'expenses' => ExpenseResource::collection($expenses),
             'expenses_total' => Expense::query()->where('date', '>=', $period->startDate())->where('date', '<', $period->endDate())->count(),
         ]);

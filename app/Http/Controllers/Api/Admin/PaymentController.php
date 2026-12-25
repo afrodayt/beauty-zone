@@ -39,7 +39,7 @@ class PaymentController extends Controller
         $fromUtc = isset($filters['from']) ? CarbonImmutable::parse($filters['from'], FinancePeriod::ZONE)->utc() : null;
         $toUtc = isset($filters['to']) ? CarbonImmutable::parse($filters['to'], FinancePeriod::ZONE)->addDay()->utc() : null;
 
-        $payments = Payment::query()
+        $payments = Payment::query()->visibleToUser()
             ->with('client:id,full_name,phone')
             ->when($request->filled('client_id'), static fn ($query): mixed => $query->where('client_id', (int) $request->integer('client_id')))
             ->when($fromUtc !== null, static fn ($query): mixed => $query->where('paid_at', '>=', $fromUtc))
@@ -75,6 +75,8 @@ class PaymentController extends Controller
 
     public function show(Payment $payment): PaymentResource
     {
+        $this->authorizePackagePayment($payment);
+
         return new PaymentResource($payment->load('client:id,full_name,phone'));
     }
 
@@ -160,7 +162,7 @@ class PaymentController extends Controller
             $package->client_id !== $data['client_id'] => 'Пакет не принадлежит этому клиенту.',
             $data['visit_id'] !== null => 'Оплата пакета не привязывается к визиту.',
             $package->purchased_on === null => 'Пакет продан до учёта оплат по пакетам. Проверьте его оплату в журнале платежей.',
-            $package->status === PackageStatus::CANCELED => 'Пакет отменён, оплату принять нельзя.',
+            $package->status === PackageStatus::CANCELED => 'Пакет отменён. Чтобы принять оплату, сначала снимите отмену.',
             // The same key is a retry: the insert fails as unique and LedgerIntent returns the saved payment.
             Payment::query()->where('client_package_id', $package->id)->lockForUpdate()
                 ->get(['idempotency_key'])->contains(static fn (Payment $paid): bool => $paid->idempotency_key !== $key) => 'Пакет уже оплачен. Второй платёж не записан.',

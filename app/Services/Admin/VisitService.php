@@ -91,6 +91,19 @@ class VisitService
             $visit = Visit::query()->lockForUpdate()->findOrFail($visit->id);
             abort_if(! $visit->starts_at->equalTo($expectedStart), 409, 'Время визита уже изменено. Откройте актуальный визит.');
             abort_if($visit->client_id !== $expectedClientId, 409, 'Клиент визита уже изменён. Откройте актуальный визит.');
+            $redemption = PackageRedemption::query()->where('visit_id', $visit->id)->lockForUpdate()->first();
+            $visit->setRelation('packageRedemption', $redemption);
+            $serviceChanged = $visit->service_id !== $service->id;
+            $deviceId = $this->deviceAfterUpdate($visit, $data, $service);
+            $minutes = $serviceChanged ? $service->bookingMinutes() : $visit->duration_minutes;
+            $statusChanged = $visit->visit_status !== $data->visitStatus;
+            $deduct = $data->deductFromPackage
+                && ($data->visitStatus === VisitStatus::ARRIVED || (! $statusChanged && $redemption !== null));
+
+            if ($this->isRepeatedEdit($visit, $data, $this->attributes($data, $deviceId, $minutes, $deduct))) {
+                return $visit->fresh(self::LOADED_RELATIONS);
+            }
+
             $clientChanged = $visit->client_id !== $data->clientId;
             // Do not move a financial document or silently split the visit/payment between two clients.
             if ($clientChanged && Payment::withTrashed()->where('visit_id', $visit->id)->lockForUpdate()->first(['id']) !== null) {
@@ -98,10 +111,6 @@ class VisitService
                     'client_id' => ['К визиту привязана оплата. Нельзя менять клиента без сверки финансовых документов.'],
                 ]);
             }
-
-            $serviceChanged = $visit->service_id !== $service->id;
-            $deviceId = $this->deviceAfterUpdate($visit, $data, $service);
-            $minutes = $serviceChanged ? $service->bookingMinutes() : $visit->duration_minutes;
 
             $bookingChanged = $serviceChanged
                 || $visit->master_id !== $data->masterId
@@ -140,9 +149,6 @@ class VisitService
                 $this->ensureNoConflict($data, $devices->get($deviceId), $minutes, $visit->id);
             }
 
-            $statusChanged = $visit->visit_status !== $data->visitStatus;
-            $deduct = $data->deductFromPackage
-                && ($data->visitStatus === VisitStatus::ARRIVED || (! $statusChanged && $this->hasRedemption($visit)));
             $this->ensurePackageMethodIsUsed($data, $deduct, $visit);
             $visit->fill($this->attributes($data, $deviceId, $minutes, $deduct))->save();
 
@@ -194,12 +200,37 @@ class VisitService
     }
 
     /**
-     * A procedure is deducted only for a client who has arrived. Before this rule it could also be taken from a
-     * visit in another status; such a deduction stays while the status does, and is returned when it changes.
+     * An edit started from an older version of the visit is refused: it would silently undo what another user saved,
+     * a package deduction included. Only the same edit sent again passes, and changes nothing.
+     * Without a revision (an older client) the deduction must stay as it is.
+     *
+     * @param  array<string, mixed>  $attributes
      */
-    private function hasRedemption(Visit $visit): bool
+    private function isRepeatedEdit(Visit $visit, VisitData $data, array $attributes): bool
     {
-        return PackageRedemption::query()->where('visit_id', $visit->id)->lockForUpdate()->first(['id']) !== null;
+        $redemption = $visit->packageRedemption;
+        $samePackage = $attributes['client_package_id'] === $redemption?->client_package_id;
+
+        if ($data->revision === null) {
+            abort_if(! $samePackage, 409, 'Списание из пакета нельзя изменить из старой версии страницы. Обновите её и откройте визит заново.');
+
+            return false;
+        }
+
+        if (hash_equals($visit->revision(), $data->revision)) {
+            return false;
+        }
+
+        if ($redemption?->covers_charge) {
+            $attributes['payment_method'] = PaymentMethod::PACKAGE;
+        }
+        abort_unless(
+            $samePackage && (clone $visit)->fill($attributes)->isClean(),
+            409,
+            'Визит уже изменил другой пользователь. Ваши правки не сохранены: откройте актуальный визит и повторите их.'
+        );
+
+        return true;
     }
 
     /**
@@ -214,7 +245,7 @@ class VisitService
 
         $unchanged = $saved?->visit_status === VisitStatus::ARRIVED
             && $saved->payment_method === PaymentMethod::PACKAGE
-            && ! $this->hasRedemption($saved);
+            && $saved->packageRedemption === null;
 
         if (! $unchanged) {
             throw ValidationException::withMessages([
@@ -383,6 +414,14 @@ class VisitService
             return;
         }
 
+        // Before this rule a procedure could also be taken from a visit in another status. That deduction stays while
+        // the status does, but it gives no right to a new one.
+        if ($deduct && $data->visitStatus !== VisitStatus::ARRIVED) {
+            throw ValidationException::withMessages([
+                'client_package_id' => ['Новое списание возможно только при статусе «Пришел». Оставьте прежний пакет или снимите отметку о списании.'],
+            ]);
+        }
+
         $this->revertRedemptionIfExists($visit, match (true) {
             $data->visitStatus !== VisitStatus::ARRIVED => 'Визит не состоялся или ещё не проведён',
             ! $deduct => 'Отметка о списании снята',
@@ -422,11 +461,7 @@ class VisitService
             ]);
         }
 
-        if ($package->expires_at !== null && $data->startsAtUtc->gt($package->expires_at)) {
-            throw ValidationException::withMessages([
-                'client_package_id' => ['Визит позже срока действия пакета.'],
-            ]);
-        }
+        $this->ensureVisitWithinTerm($package, $data->startsAtUtc);
 
         if ($package->remaining_procedures <= 0) {
             throw ValidationException::withMessages([
@@ -440,13 +475,7 @@ class VisitService
             ]);
         }
 
-        // The same visit sent twice (a lost answer, two tabs) must not take a second procedure. The package is locked.
-        if (PackageRedemption::query()->where('client_package_id', $package->id)
-            ->where('redeemed_at', $data->startsAtUtc)->lockForUpdate()->first(['id']) !== null) {
-            throw ValidationException::withMessages([
-                'client_package_id' => ['По этому пакету уже списана процедура за визит в это же время. Проверьте историю списаний.'],
-            ]);
-        }
+        $this->ensureTimeNotRedeemed($package, $visit, $data->startsAtUtc);
 
         $package->remaining_procedures -= 1;
         if ($package->remaining_procedures === 0) {
@@ -465,6 +494,7 @@ class VisitService
             'covers_charge' => true,
         ]);
         PackageOperation::record($package, PackageOperation::DEDUCTED, null, $redemption, $this->serviceName($visit));
+        Visit::query()->whereKey($visit->id)->increment('package_changes');
     }
 
     /**
@@ -482,14 +512,46 @@ class VisitService
         $visit->update(['payment_method' => PaymentMethod::PACKAGE]);
     }
 
+    /**
+     * From the start of the purchase day in the salon to expires_at. An old package has no purchase day, and none is
+     * guessed for it.
+     */
+    private function ensureVisitWithinTerm(ClientPackage $package, CarbonImmutable $startsAt): void
+    {
+        $error = match (true) {
+            $package->purchased_on !== null
+                && $startsAt->setTimezone(CalendarService::TIMEZONE)->toDateString() < $package->purchased_on->toDateString() => 'Визит раньше даты покупки пакета.',
+            $package->expires_at !== null && $startsAt->gt($package->expires_at) => 'Визит позже срока действия пакета.',
+            default => null,
+        };
+
+        if ($error !== null) {
+            throw ValidationException::withMessages(['client_package_id' => [$error]]);
+        }
+    }
+
+    /**
+     * The same visit sent twice (a lost answer, two tabs) must not take a second procedure. The package is locked.
+     */
+    private function ensureTimeNotRedeemed(ClientPackage $package, Visit $visit, CarbonImmutable $startsAt): void
+    {
+        if (PackageRedemption::query()->where('client_package_id', $package->id)->where('visit_id', '!=', $visit->id)
+            ->where('redeemed_at', $startsAt)->lockForUpdate()->first(['id']) !== null) {
+            throw ValidationException::withMessages([
+                'client_package_id' => ['По этому пакету уже списана процедура за визит в это же время. Проверьте историю списаний.'],
+            ]);
+        }
+    }
+
     private function serviceName(Visit $visit): ?string
     {
         return Service::withTrashed()->whereKey($visit->service_id)->value('name');
     }
 
     /**
-     * An edit of a visit that already took a procedure from the same package leaves the balance alone, also when
-     * the package has expired or was canceled since. Another client or service is checked as a new deduction.
+     * An edit of a visit that already took a procedure from the same package leaves the balance alone. A note or a
+     * price can be corrected also when the package has expired or was canceled since; another time, service or status
+     * needs a package that is not canceled and covers the visit.
      */
     private function keepRedemption(Visit $visit, VisitData $data, bool $justArrived): bool
     {
@@ -507,7 +569,17 @@ class VisitService
             return false;
         }
 
-        $redemption->redeemed_at = $data->startsAtUtc;
+        $moved = $visit->wasChanged('starts_at');
+        if ($moved || $justArrived || $visit->wasChanged('service_id')) {
+            if ($package->status === PackageStatus::CANCELED) {
+                throw ValidationException::withMessages(['client_package_id' => ['Пакет отменён. Снимите отметку о списании или отмену пакета.']]);
+            }
+            $this->ensureVisitWithinTerm($package, $data->startsAtUtc);
+        }
+        if ($moved) {
+            $this->ensureTimeNotRedeemed($package, $visit, $data->startsAtUtc);
+            $redemption->redeemed_at = $data->startsAtUtc;
+        }
         if ($justArrived && ! $redemption->covers_charge) {
             // Taken before the client came, under the old rule. The visit is held now, so the new accounting applies.
             $this->settleByPackage($visit);
@@ -552,6 +624,7 @@ class VisitService
         }
 
         $redemption->delete();
+        Visit::query()->whereKey($visit->id)->increment('package_changes');
     }
 
     /**

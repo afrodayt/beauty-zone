@@ -140,6 +140,9 @@
                 <div v-if="unpaidPackages" class="text-danger fw-semibold" data-test="unpaid">
                   Не оплачено за пакеты: {{ formatMoney(unpaidPackages) }} EUR
                 </div>
+                <div v-if="canceledUnpaidUses" class="text-danger fw-semibold" data-test="canceled-unpaid">
+                  Списано из отменённых неоплаченных пакетов, процедур: {{ canceledUnpaidUses }}
+                </div>
               </div>
               <div class="col-md-6">
                 <div class="text-secondary">Последний визит</div>
@@ -330,6 +333,12 @@ const unpaidPackages = computed(() =>
   payload.packages
     .filter((item) => item.payment_state === "UNPAID" && item.current_status !== "CANCELED")
     .reduce((sum, item) => sum + item.purchased_amount, 0)
+);
+// Held visits that neither the package nor the balance shows as owed. The sum is not known, so none is stated.
+const canceledUnpaidUses = computed(() =>
+  payload.packages
+    .filter((item) => item.payment_state === "UNPAID" && item.current_status === "CANCELED")
+    .reduce((sum, item) => sum + item.deducted_by_visits, 0)
 );
 const phoneLink = computed(() => phoneToTelHref(form.phone));
 

@@ -292,11 +292,25 @@ class VisitRaceTest extends TestCase
         $id = $this->postJson('/api/admin/client-packages', $this->package())->assertSuccessful()->json('data.id');
         $body = [...$this->workerVisit, 'client_package_id' => $id, 'deduct_from_package' => true, 'visit_status' => 'ARRIVED'];
         $visit = $this->postJson('/api/admin/visits', $body)->assertOk()->json('data.id');
-        $this->startWorker('reassign', ['visit_id' => $visit, ...$body, 'visit_status' => 'CANCELED']);
-        $this->putJson("/api/admin/visits/{$visit}", [...$body, 'visit_status' => 'CANCELED'])->assertOk();
+        $cancel = [...$body, 'visit_status' => 'CANCELED', 'revision' => $this->getJson("/api/admin/visits/{$visit}")->json('data.revision')];
+        $this->startWorker('reassign', ['visit_id' => $visit, ...$cancel]);
+        $this->putJson("/api/admin/visits/{$visit}", $cancel)->assertOk();
         $this->assertWorkerCommitted('REASSIGNED');
         $this->assertSame(5, ClientPackage::query()->sole()->remaining_procedures);
         $this->assertSame(['DEDUCTED', 'RETURNED'], DB::table('package_operations')->orderBy('id')->pluck('type')->all());
+    }
+
+    public function test_a_stale_edit_waiting_for_a_deduction_does_not_undo_it(): void
+    {
+        $id = $this->postJson('/api/admin/client-packages', $this->package())->assertSuccessful()->json('data.id');
+        $plain = [...$this->workerVisit, 'visit_status' => 'ARRIVED'];
+        $visit = $this->postJson('/api/admin/visits', $plain)->assertOk()->json('data.id');
+        $plain['revision'] = $this->getJson("/api/admin/visits/{$visit}")->json('data.revision');
+        $this->startWorker('reassign', ['visit_id' => $visit, ...$plain, 'client_package_id' => $id, 'deduct_from_package' => true]);
+        $this->putJson("/api/admin/visits/{$visit}", [...$plain, 'master_comment' => 'stale'])->assertConflict();
+        $this->assertWorkerCommitted('REASSIGNED');
+        $this->assertSame(4, ClientPackage::query()->sole()->remaining_procedures);
+        $this->assertSame(['DEDUCTED'], DB::table('package_operations')->pluck('type')->all());
     }
 
     private function packagePayment(): array

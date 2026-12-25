@@ -61,6 +61,7 @@
       относятся только к проведённым визитам и их стоимости. Стоимость визитов — это объём оказанных услуг, а не
       полученные деньги: визиты по пакетам входят в неё, но не в оплаты и не в долг клиента. Визиты, списанные до ввода
       этого правила, считаются как раньше.
+      <template v-if="!isAdmin">Оплаты пакетов в таблице клиентов видит только администратор.</template>
     </div>
     <div class="col-md-3" v-for="card in summaryCards" :key="card.label">
       <div class="card shadow-sm h-100">
@@ -199,6 +200,8 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { salonToday } from "../services/salonTime";
 import { api } from "../services/api";
+
+const isAdmin = window.__ADMIN_USER__?.role === "ADMIN";
 
 const today = salonToday();
 const firstDay = `${today.slice(0, 8)}01`;

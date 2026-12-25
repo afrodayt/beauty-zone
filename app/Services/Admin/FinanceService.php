@@ -177,7 +177,7 @@ class FinanceService
 
     private function clientPaymentsInPeriod(int $clientId, FinancePeriod $period): float
     {
-        return round((float) Payment::query()
+        return round((float) Payment::query()->visibleToUser()
             ->where('client_id', $clientId)
             ->where('paid_at', '>=', $period->startUtc())->where('paid_at', '<', $period->endUtc())
             ->sum('amount'), 2);

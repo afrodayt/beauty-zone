@@ -362,7 +362,7 @@ class AdminPackageTest extends TestCase
         Payment::query()->create(['client_id' => $this->client->id, 'amount' => 300, 'payment_method' => 'CARD', 'paid_at' => now()]);
         $this->assertClientBalance(250);
         $this->getJson("/api/admin/client-packages/{$old}")->assertJsonPath('data.payment_state', 'LEGACY')
-            ->assertJsonPath('data.history.0.note', 'Списано до ведения журнала')->assertJsonPath('data.service', null);
+            ->assertJsonPath('data.history.0.note', 'Списано до ведения журнала, автор не записан')->assertJsonPath('data.service', null);
         $this->pay($old, ['amount' => 300])->assertUnprocessable()->assertJsonValidationErrors('client_package_id');
 
         $this->putVisit($visit, $old, ['master_comment' => 'note'])->assertOk();
@@ -376,6 +376,12 @@ class AdminPackageTest extends TestCase
 
         $this->putVisit($visit, null, ['visit_status' => 'CANCELED'])->assertOk();
         $this->assertDatabaseHas('package_operations', ['visit_id' => $visit, 'type' => 'RETURNED', 'service_name' => 'Laser']);
+        $history = collect($this->getJson("/api/admin/client-packages/{$old}")->json('data.history'))->where('visit_id', $visit)->values();
+        // Both sides stay: the original without an invented author, the return with its real one.
+        $this->assertSame([['RETURNED', 1], ['DEDUCTED', -1]], $history->map(fn (array $row): array => [$row['type'], $row['procedures']])->all());
+        $this->assertSame([auth()->user()->name, null], $history->pluck('user_name')->all());
+        $this->assertSame('2026-11-01T08:00:00+00:00', $history[1]['created_at']);
+        $this->assertDatabaseCount('package_operations', 2);
         $this->assertBalance($old, 4, 'ACTIVE');
     }
 
@@ -389,6 +395,112 @@ class AdminPackageTest extends TestCase
         $this->assertClientBalance(0);
         $this->putVisit($visit, $old, ['visit_status' => 'NO_SHOW'])->assertOk();
         $this->assertBalance($old, 5, 'ACTIVE');
+    }
+
+    public function test_an_old_deduction_of_a_scheduled_visit_gives_no_right_to_a_new_one(): void
+    {
+        [$old, $visit] = $this->oldDeduction('SCHEDULED');
+        $new = $this->assign();
+        $this->putVisit($visit, $new, ['visit_status' => 'SCHEDULED'])->assertUnprocessable()->assertJsonValidationErrors('client_package_id');
+        $this->assertBalance($old, 4, 'ACTIVE');
+        $this->assertBalance($new, 5, 'ACTIVE');
+        $this->assertDatabaseCount('package_operations', 0);
+
+        $this->putVisit($visit, $old, ['visit_status' => 'SCHEDULED', 'starts_at' => '2027-01-14T10:00:00Z'])->assertOk();
+        $this->assertBalance($old, 4, 'ACTIVE');
+        $this->putVisit($visit, $new, ['visit_status' => 'ARRIVED'])->assertOk();
+        $this->assertBalance($old, 5, 'ACTIVE');
+        $this->assertBalance($new, 4, 'ACTIVE');
+    }
+
+    public function test_a_canceled_package_does_not_settle_an_old_visit_that_becomes_arrived(): void
+    {
+        [$old, $visit] = $this->oldDeduction('SCHEDULED');
+        $this->putPackage($old, ['status' => 'CANCELED', 'expires_at' => null])->assertOk();
+        $this->putVisit($visit, $old, ['visit_status' => 'SCHEDULED', 'master_comment' => 'note'])->assertOk();
+        $this->putVisit($visit, $old, ['visit_status' => 'ARRIVED'])->assertUnprocessable()->assertJsonValidationErrors('client_package_id');
+        $this->assertDatabaseHas('visits', ['id' => $visit, 'visit_status' => 'SCHEDULED']);
+    }
+
+    public function test_a_visit_must_be_inside_the_term_also_when_it_is_moved(): void
+    {
+        $id = $this->assign();
+        // Bought on 10.01: the salon day starts at 23:00 UTC of the day before.
+        $this->visit($id, ['starts_at' => '2027-01-09T22:59:00Z'])->assertUnprocessable()->assertJsonValidationErrors('client_package_id');
+        $visit = $this->visit($id, ['starts_at' => '2027-01-09T23:00:00Z'])->assertOk()->json('data.id');
+
+        // 10.01 + 90 days = 10.04, summer time.
+        foreach (['2027-01-09T22:59:00Z', '2027-04-10T22:00:00Z'] as $outside) {
+            $this->putVisit($visit, $id, ['starts_at' => $outside])->assertUnprocessable()->assertJsonValidationErrors('client_package_id');
+        }
+        $this->putVisit($visit, $id, ['starts_at' => '2027-04-10T21:00:00Z'])->assertOk();
+        $this->assertDatabaseHas('package_redemptions', ['visit_id' => $visit, 'redeemed_at' => '2027-04-10 21:00:00']);
+
+        // Two visits at one time are one visit sent twice, also after a move.
+        $other = $this->visit($id)->assertOk()->json('data.id');
+        $this->putVisit($other, $id, ['starts_at' => '2027-04-10T21:00:00Z'])->assertUnprocessable()->assertJsonValidationErrors('client_package_id');
+        $this->assertBalance($id, 3, 'ACTIVE');
+    }
+
+    public function test_a_stale_form_cannot_undo_a_deduction(): void
+    {
+        $id = $this->assign();
+        $cash = $this->visitBody(null, ['payment_method' => 'CASH']);
+        $visit = $this->postJson('/api/admin/visits', $cash)->assertOk()->json('data.id');
+        $url = "/api/admin/visits/{$visit}";
+        $opened = $this->getJson($url)->json('data.revision');
+        $deduct = [...$this->visitBody($id, []), 'revision' => $opened];
+        $this->putJson($url, $deduct)->assertOk();
+        $this->assertClientBalance(0);
+
+        // The second tab, and a client that knows no revisions.
+        $this->putJson($url, [...$cash, 'master_comment' => 'stale', 'revision' => $opened])->assertConflict();
+        $this->putJson($url, [...$cash, 'master_comment' => 'stale'])->assertConflict();
+        $this->assertClientBalance(0);
+        $this->assertBalance($id, 4, 'ACTIVE');
+
+        // A lost answer: the same edit again is safe.
+        $this->putJson($url, $deduct)->assertOk()->assertJsonPath('data.client_package_id', $id);
+        $this->assertDatabaseCount('package_operations', 1);
+        // Without a revision everything but the deduction can still be edited.
+        $this->putJson($url, $this->visitBody($id, ['master_comment' => 'old client']))->assertOk();
+
+        $return = [...$cash, 'revision' => $this->getJson($url)->json('data.revision')];
+        $this->putJson($url, $return)->assertOk();
+        $this->putJson($url, $return)->assertOk();
+        $this->assertBalance($id, 5, 'ACTIVE');
+        // The late retry of the first edit must not deduct again.
+        $this->putJson($url, $deduct)->assertConflict();
+        $this->assertBalance($id, 5, 'ACTIVE');
+        $this->assertDatabaseCount('package_operations', 2);
+    }
+
+    public function test_a_master_never_sees_a_package_payment(): void
+    {
+        $payment = $this->pay($this->assign())->assertSuccessful()->json('data.id');
+        $ordinary = Payment::query()->create(['client_id' => $this->client->id, 'amount' => 30, 'payment_method' => 'CASH', 'paid_at' => now()])->id;
+        $this->visit(ClientPackage::query()->sole()->id)->assertOk();
+        $period = 'from=2027-01-10&to=2027-01-12';
+        $lists = ["clients/{$this->client->id}" => 'payments', "payments?client_id={$this->client->id}" => 'data', "finance?{$period}" => 'payments'];
+        foreach ([[UserRole::ADMIN, [$ordinary, $payment], 230], [UserRole::MASTER, [$ordinary], 30]] as [$role, $seen, $sum]) {
+            $this->actingAs(User::factory()->create(['role' => $role]));
+            foreach ($lists as $url => $key) {
+                $this->assertEqualsCanonicalizing($seen, array_column($this->getJson("/api/admin/{$url}")->assertOk()->json($key), 'id'), $url);
+            }
+            $this->getJson("/api/admin/stats?{$period}")->assertOk()->assertJsonPath('reports.clients.0.payments', $sum)
+                ->assertJsonPath('summary.revenue', 230);
+        }
+        $this->getJson("/api/admin/payments/{$payment}")->assertForbidden();
+        $this->getJson("/api/admin/payments/{$ordinary}")->assertOk();
+    }
+
+    public function test_an_old_visit_still_names_its_deleted_package(): void
+    {
+        [$old, $visit] = $this->oldDeduction('ARRIVED');
+        ClientPackage::query()->findOrFail($old)->delete();
+        $this->getJson("/api/admin/visits/{$visit}")->assertJsonPath('data.client_package.id', $old);
+        $this->putVisit($visit, $old, ['master_comment' => 'note'])->assertOk();
+        $this->assertDatabaseCount('package_redemptions', 1);
     }
 
     public function test_an_old_template_without_a_service_can_only_be_switched_off(): void
@@ -482,7 +594,8 @@ class AdminPackageTest extends TestCase
         $package = ClientPackage::query()->create(['client_id' => $this->client->id, 'name' => 'Old', 'total_procedures' => 5,
             'remaining_procedures' => 4, 'purchased_amount' => 300, 'status' => 'ACTIVE']);
         $visit = Visit::query()->create([...$this->visitBody($package->id, ['visit_status' => $status]), 'duration_minutes' => 60]);
-        $package->redemptions()->create(['visit_id' => $visit->id, 'procedures_deducted' => 1, 'redeemed_at' => $visit->starts_at]);
+        $package->redemptions()->create(['visit_id' => $visit->id, 'procedures_deducted' => 1, 'redeemed_at' => $visit->starts_at])
+            ->forceFill(['created_at' => '2026-11-01 08:00:00'])->save();
 
         return [$package->id, $visit->id];
     }
@@ -559,9 +672,13 @@ class AdminPackageTest extends TestCase
         return $this->postJson('/api/admin/visits', $this->visitBody($packageId, $data));
     }
 
+    /** Like the form: from the version of the visit that is saved now. */
     private function putVisit(int $id, ?int $packageId, array $data = [])
     {
-        return $this->putJson("/api/admin/visits/{$id}", $this->visitBody($packageId, $data));
+        return $this->putJson("/api/admin/visits/{$id}", [
+            ...$this->visitBody($packageId, $data),
+            'revision' => $this->getJson("/api/admin/visits/{$id}")->json('data.revision'),
+        ]);
     }
 
     private function assertBalance(int $id, int $remaining, string $status): void

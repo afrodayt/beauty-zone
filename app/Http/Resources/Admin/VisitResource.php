@@ -15,6 +15,7 @@ class VisitResource extends JsonResource
     {
         return [
             'id' => $this->id,
+            'revision' => $this->when($this->relationLoaded('packageRedemption'), fn (): string => $this->revision()),
             'client_id' => $this->client_id,
             'client' => $this->whenLoaded('client', fn () => $this->client ? [
                 'id' => $this->client->id,

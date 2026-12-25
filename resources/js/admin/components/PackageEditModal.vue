@@ -15,6 +15,13 @@
       <div class="form-text">
         Из отменённого пакета нельзя списывать. История и платежи не меняются, деньги автоматически не возвращаются.
       </div>
+      <div
+        v-if="canceled && source.payment_state === 'UNPAID' && source.deducted_by_visits"
+        class="alert alert-warning mt-3 mb-0"
+        data-test="cancel-unpaid">
+        Пакет не оплачен, а по нему уже списано процедур: {{ source.deducted_by_visits }}. Эти визиты не начислены на
+        баланс клиента. Принять оплату отменённого пакета нельзя.
+      </div>
     </form>
     <template #footer="{ close }">
       <button type="button" class="btn btn-outline-secondary" @click="close">Закрыть</button>
