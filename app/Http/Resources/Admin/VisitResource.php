@@ -4,6 +4,7 @@ namespace App\Http\Resources\Admin;
 
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Facades\Gate;
 
 /** @mixin \App\Models\Visit */
 class VisitResource extends JsonResource
@@ -46,6 +47,10 @@ class VisitResource extends JsonResource
                 'id' => $this->clientPackage->id,
                 'name' => $this->clientPackage->name,
                 'remaining_procedures' => $this->clientPackage->remaining_procedures,
+                // Only where the payment is loaded (one opened visit), and for administrators only.
+                ...($this->clientPackage->relationLoaded('payment') && Gate::allows('manage-packages')
+                    ? ['payment_state' => $this->clientPackage->paymentState()]
+                    : []),
             ] : null),
             'zone' => $this->zone,
             'starts_at' => $this->starts_at?->toIso8601String(),

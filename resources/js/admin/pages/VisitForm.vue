@@ -207,7 +207,9 @@
               <select id="visit-package" v-model.number="form.client_package_id" class="form-select" required>
                 <option value="">Выберите пакет</option>
                 <option v-if="chargedPackage" :value="chargedPackage.id">
-                  {{ chargedPackage.name }} (уже списан этим визитом)
+                  {{ chargedPackage.name }} (уже списан этим визитом{{
+                    chargedPackage.payment_state === "UNPAID" ? ", не оплачен" : ""
+                  }})
                 </option>
                 <option v-for="item in filteredPackages" :key="item.id" :value="item.id">
                   {{ packageOption(item) }}

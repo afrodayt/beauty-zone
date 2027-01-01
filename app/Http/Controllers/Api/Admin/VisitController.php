@@ -12,6 +12,7 @@ use App\Services\Admin\VisitService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\Gate;
 
 class VisitController extends Controller
 {
@@ -50,7 +51,11 @@ class VisitController extends Controller
 
     public function show(Visit $visit): VisitResource
     {
-        return new VisitResource($visit->load(['client:id,full_name,phone,deleted_at', 'service:id,name,color,duration_minutes', 'device:id,name', 'master:id,name', 'clientPackage:id,name,remaining_procedures', 'packageRedemption']));
+        $package = Gate::allows('manage-packages')
+            ? ['clientPackage:id,name,remaining_procedures,purchased_on,purchased_amount', 'clientPackage.payment']
+            : ['clientPackage:id,name,remaining_procedures'];
+
+        return new VisitResource($visit->load(['client:id,full_name,phone,deleted_at', 'service:id,name,color,duration_minutes', 'device:id,name', 'master:id,name', ...$package, 'packageRedemption']));
     }
 
     public function update(VisitUpdateRequest $request, Visit $visit): VisitResource

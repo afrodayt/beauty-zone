@@ -54,13 +54,14 @@
           show-client
           :empty-text="packages.loading ? 'Загрузка…' : 'Пакетов не найдено'">
           <template #actions="{ item }">
-            <button
-              v-if="item.payment_state === 'UNPAID' && item.current_status !== 'CANCELED'"
-              type="button"
-              class="btn btn-sm btn-success"
-              @click="paymentModal.open(item)">
-              Принять оплату
-            </button>
+            <template v-if="item.payment_state === 'UNPAID' && item.current_status !== 'CANCELED'">
+              <small v-if="item.client?.is_archived" class="text-secondary">
+                Восстановите клиента из архива, чтобы принять оплату
+              </small>
+              <button v-else type="button" class="btn btn-sm btn-success" @click="paymentModal.open(item)">
+                Принять оплату
+              </button>
+            </template>
             <button type="button" class="btn btn-sm btn-outline-primary" @click="editModal.open(item)">Изменить</button>
           </template>
         </ClientPackageList>
