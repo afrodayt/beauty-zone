@@ -90,8 +90,10 @@ async function load() {
     const withdrawn = mounted && inquiryForm.value.updatePrices(data.prices, data.catalog.services);
     state.value = "ready";
     await nextTick();
-    if (mounted && current === requestNumber) {
-      if (url.searchParams.has("sluzba")) {
+    if (current === requestNumber) {
+      // A new form already holds a valid choice: only a missing price item of a valid service needs its notice.
+      const missingPrice = data.inquiry.serviceId && url.searchParams.has("polozka") && !data.inquiry.priceId;
+      if (url.searchParams.has("sluzba") && (mounted || missingPrice)) {
         await inquiryForm.value.choose(
           data.inquiry.serviceId ?? "",
           url.searchParams.has("polozka") ? data.inquiry.priceId : undefined
