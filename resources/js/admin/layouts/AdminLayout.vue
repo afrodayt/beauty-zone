@@ -31,9 +31,9 @@
                 {{ item.label }}
               </RouterLink>
             </div>
-            <div class="d-flex align-items-center gap-3 mt-3 mt-lg-0">
-              <span class="text-white-50 small">{{ userDisplayName }}</span>
-              <button type="button" class="btn btn-danger btn-sm" @click="logout">
+            <div class="admin-user d-flex align-items-center gap-3 mt-3 mt-lg-0">
+              <span class="admin-user-name text-white-50 small">{{ userDisplayName }}</span>
+              <button type="button" class="admin-logout btn btn-danger btn-sm" @click="logout">
                 <i class="bi bi-box-arrow-right me-1" />
                 Выйти
               </button>
@@ -142,6 +142,37 @@ async function logout() {
     height: auto !important;
     overflow: visible;
     transition: none;
+  }
+}
+
+/* The header is sticky, so a menu taller than the screen has to scroll on its own. */
+@media (max-width: 991.98px) {
+  .navbar-collapse {
+    max-height: calc(100vh - 3.5rem); /* 3.5rem: the header row above the menu */
+    max-height: calc(100dvh - 3.5rem);
+  }
+
+  .navbar-collapse.show {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  /* Room for focus rings inside the scrolling box. */
+  .navbar-collapse > * {
+    padding-inline: 0.25rem;
+  }
+
+  .admin-user {
+    padding-bottom: 0.25rem;
+  }
+
+  .admin-user-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .admin-logout {
+    flex-shrink: 0;
   }
 }
 
