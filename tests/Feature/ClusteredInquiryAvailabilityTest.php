@@ -237,4 +237,72 @@ class ClusteredInquiryAvailabilityTest extends TestCase
         $this->postJson('/objednavka', $payload)->assertOk();
         $this->assertCount(7, $this->dates());
     }
+
+    public function test_unassigned_visit_partly_outside_working_hours_does_not_close_day(): void
+    {
+        $this->actingAs($this->admin)->postJson('/api/admin/visits', [
+            ...$this->visit('2027-01-20', null, $this->brows), 'starts_at' => '2027-01-20T08:30:00+01:00',
+        ])->assertOk();
+        $this->assertSame(['2027-01-20'], $this->dates('brow-tint-shaping'));
+        $this->postJson('/objednavka', $this->payload('2027-01-20', 'brow-tint-shaping'))->assertCreated();
+        $this->assertSame(['2027-01-19', '2027-01-21'], $this->dates('brow-tint-shaping'));
+        $this->assertDatabaseCount('visits', 1);
+    }
+
+    public function test_unqualified_earlier_shift_does_not_close_qualified_partial_visit(): void
+    {
+        $this->a->forceFill(['all_services' => false, 'qualified_service_ids' => [$this->brows->id]])->save();
+        $this->b->forceFill(['all_services' => false, 'qualified_service_ids' => [$this->laser->id], 'weekly_schedule' => array_fill(0, 7, ['start' => '08:00', 'end' => '10:00'])])->save();
+        $this->actingAs($this->admin)->postJson('/api/admin/visits', [
+            ...$this->visit('2027-01-20', null, $this->brows), 'starts_at' => '2027-01-20T08:30:00+01:00',
+        ])->assertOk();
+        $this->assertSame(['2027-01-20'], $this->dates('laser-epilation'));
+        $this->postJson('/objednavka', $this->payload('2027-01-20'))->assertCreated();
+    }
+
+    public function test_manual_visit_outside_all_qualified_hours_keeps_device_busy(): void
+    {
+        $this->a->forceFill(['all_services' => false, 'qualified_service_ids' => [$this->brows->id]])->save();
+        $this->b->forceFill(['all_services' => false, 'qualified_service_ids' => [$this->laser->id], 'weekly_schedule' => array_fill(0, 7, ['start' => '08:00', 'end' => '09:00'])])->save();
+        $this->brows->update(['duration_minutes' => 30, 'required_device_id' => $this->laser->required_device_id]);
+        $this->actingAs($this->admin)->postJson('/api/admin/visits', [
+            ...$this->visit('2027-01-20', null, $this->brows), 'starts_at' => '2027-01-20T08:30:00+01:00',
+        ])->assertOk();
+        $this->assertSame(['2027-01-19', '2027-01-21'], $this->dates('laser-epilation'));
+        $this->assertSame(['2027-01-20'], $this->dates('brow-tint-shaping'));
+    }
+
+    public function test_unqualified_later_shift_does_not_extend_fixed_visit_end(): void
+    {
+        $this->a->forceFill(['all_services' => false, 'qualified_service_ids' => [$this->brows->id]])->save();
+        $this->b->forceFill(['all_services' => false, 'qualified_service_ids' => [$this->laser->id], 'weekly_schedule' => array_fill(0, 7, ['start' => '09:00', 'end' => '11:00'])])->save();
+        $this->actingAs($this->admin)->postJson('/api/admin/visits', [
+            ...$this->visit('2027-01-20', null, $this->brows), 'starts_at' => '2027-01-20T09:30:00+01:00',
+        ])->assertOk();
+        $this->assertSame(['2027-01-20'], $this->dates('laser-epilation'));
+        $this->assertSame(['2027-01-19', '2027-01-21'], $this->dates('brow-tint-shaping'));
+    }
+
+    public function test_unassigned_visit_without_qualified_shift_allows_other_services(): void
+    {
+        $this->a->forceFill(['all_services' => false, 'qualified_service_ids' => [$this->laser->id]])->save();
+        $this->b->forceFill(['all_services' => false, 'qualified_service_ids' => [$this->brows->id]])->save();
+        $this->actingAs($this->admin)->postJson('/api/admin/visits', $this->visit('2027-01-20', null, $this->brows))->assertOk();
+        $this->b->forceFill(['schedule_exceptions' => [['from' => '2027-01-20', 'to' => '2027-01-20', 'type' => 'closed']]])->save();
+        $this->assertSame(['2027-01-20'], $this->dates('laser-epilation'));
+        $this->assertSame(['2027-01-19', '2027-01-21'], $this->dates('brow-tint-shaping'));
+        $this->postJson('/objednavka', $this->payload('2027-01-20'))->assertCreated();
+        $this->assertSame(['2027-01-19', '2027-01-21'], $this->dates('laser-epilation'));
+    }
+
+    public function test_unassigned_visit_without_qualified_shift_still_blocks_shared_device(): void
+    {
+        $this->a->forceFill(['all_services' => false, 'qualified_service_ids' => [$this->laser->id]])->save();
+        $this->b->forceFill(['all_services' => false, 'qualified_service_ids' => [$this->brows->id]])->save();
+        $this->brows->update(['required_device_id' => $this->laser->required_device_id]);
+        $this->actingAs($this->admin)->postJson('/api/admin/visits', $this->visit('2027-01-20', null, $this->brows))->assertOk();
+        $this->b->forceFill(['schedule_exceptions' => [['from' => '2027-01-20', 'to' => '2027-01-20', 'type' => 'closed']]])->save();
+        $this->assertSame(['2027-01-19', '2027-01-21'], $this->dates('laser-epilation'));
+        $this->postJson('/objednavka', $this->payload('2027-01-20'))->assertUnprocessable()->assertJsonValidationErrors('preferred_date');
+    }
 }

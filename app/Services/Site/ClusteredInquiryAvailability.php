@@ -164,16 +164,17 @@ final class ClusteredInquiryAvailability
             if ($service === null) {
                 return false;
             }
-            $fixedStart = max($interval[0], $date->getTimestamp(), (int) ceil($now->getTimestamp() / 60) * 60);
-            $fixedEnd = min($interval[1], $date->addDay()->getTimestamp());
-            if ($fixedEnd <= $fixedStart) {
+            $eligible = $this->eligible($service, $masters, $windows);
+            // Other services' shifts must not widen the interval or supply capacity. With no
+            // qualified master working that day, the visit holds only its device.
+            $covering = array_intersect_key($overlaps, array_flip($eligible));
+            if ($covering === []) {
                 continue;
             }
-            $eligible = $this->eligible($service, $masters, $windows);
-            if ($eligible === []) {
-                return false;
-            }
-            $demands[] = ['eligible' => $eligible, 'device' => null, 'seconds' => $fixedEnd - $fixedStart, 'fixed' => $fixedStart];
+            // Only the part inside qualified working hours needs public capacity; windows already start no earlier than now.
+            $fixedStart = max($interval[0], min(array_column($covering, 0)));
+            $fixedEnd = min($interval[1], max(array_column($covering, 1)));
+            $demands[] = ['eligible' => array_keys($covering), 'device' => null, 'seconds' => $fixedEnd - $fixedStart, 'fixed' => $fixedStart];
         }
 
         // Only NEW/CONTACTED requests reserve virtual capacity. A BOOKED request is
