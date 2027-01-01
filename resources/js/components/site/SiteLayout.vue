@@ -13,11 +13,13 @@
     </main>
 
     <SiteFooter :current="current" />
+    <InquiryModal v-if="inquiryModal" />
   </div>
 </template>
 
 <script setup>
 import { computed } from "vue";
+import InquiryModal from "./InquiryModal.vue";
 import SiteFooter from "./SiteFooter.vue";
 import SiteHeader from "./SiteHeader.vue";
 import { buildServiceMenu, ctaHref, navLinks, servicesUrl } from "./pageData.js";
@@ -25,6 +27,8 @@ import { buildServiceMenu, ctaHref, navLinks, servicesUrl } from "./pageData.js"
 const props = defineProps({
   catalog: { type: Object, required: true },
   current: { type: String, required: true },
+  // Off on the order page: two forms would repeat the same ids.
+  inquiryModal: { type: Boolean, default: true },
 });
 
 const serviceMenu = computed(() => buildServiceMenu(props.catalog));

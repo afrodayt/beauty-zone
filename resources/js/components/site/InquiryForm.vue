@@ -35,15 +35,22 @@
       their own autofill hints.
     -->
     <div
-      v-if="shownAlert"
+      v-if="unknownNotice || shownAlert || withdrawnNotice || priceChange"
       id="bz-inquiry-alert"
       ref="alertEl"
       class="bz-inquiry__alert"
-      :class="{ 'is-price': shownAlert.kind === 'price' }"
+      :class="{ 'is-price': priceChange }"
       role="alert"
       tabindex="-1">
-      <p class="bz-inquiry__alert-text">{{ shownAlert.text }}</p>
-      <template v-if="shownAlert.kind === 'price' && priceChange">
+      <!-- Kept apart from the other messages, so none of them hides another. -->
+      <p v-if="unknownNotice" class="bz-inquiry__alert-text">{{ unknownNotice }}</p>
+      <p v-if="withdrawnNotice" class="bz-inquiry__alert-text">{{ withdrawnNotice }}</p>
+      <p v-if="shownAlert" class="bz-inquiry__alert-text">{{ shownAlert.text }}</p>
+      <!-- Shown next to any other message, e.g. about a request with an unknown outcome. -->
+      <template v-if="priceChange">
+        <p v-if="shownAlert?.kind !== 'price'" class="bz-inquiry__alert-text">
+          Vybraná položka cenníka sa medzitým zmenila.
+        </p>
         <p v-if="priceChange.labelChanged" class="bz-inquiry__alert-text">
           Pôvodne {{ priceChange.fromLabel }} – {{ priceChange.from }}, teraz
           <strong>{{ `${priceChange.label} – ${priceChange.to}.` }}</strong>
@@ -56,12 +63,14 @@
           {{ priceChange.labelChanged ? "Potvrdiť zmenu a odoslať" : "Potvrdiť novú sumu a odoslať" }}
         </button>
       </template>
-      <ul v-if="shownAlert.links.length" class="bz-inquiry__alert-list">
-        <li v-for="link in shownAlert.links" :key="link.field">
-          <a :href="`#${fieldId(link.field)}`" @click.prevent="focusField(link.field)">{{ link.text }}</a>
-        </li>
-      </ul>
-      <p v-if="shownAlert.note" class="bz-inquiry__alert-text">{{ shownAlert.note }}</p>
+      <template v-if="shownAlert">
+        <ul v-if="shownAlert.links.length" class="bz-inquiry__alert-list">
+          <li v-for="link in shownAlert.links" :key="link.field">
+            <a :href="`#${fieldId(link.field)}`" @click.prevent="focusField(link.field)">{{ link.text }}</a>
+          </li>
+        </ul>
+        <p v-if="shownAlert.note" class="bz-inquiry__alert-text">{{ shownAlert.note }}</p>
+      </template>
     </div>
 
     <!-- Locked while a request is on its way, so the confirmation matches what was sent. -->
@@ -125,7 +134,7 @@
             :aria-describedby="describedBy('service', !!form.serviceId && !priceItems.length)"
             @change="onServiceChange">
             <option value="" disabled>Vyberte službu</option>
-            <option v-for="service in catalog.services" :key="service.id" :value="service.id">
+            <option v-for="service in services" :key="service.id" :value="service.id">
               {{ service.name }}
             </option>
           </select>
@@ -234,7 +243,7 @@
 <script setup>
 import { clearInquiryAttempt, prepareInquiryAttempt, readInquiryAttempt } from "./inquiryAttempt.js";
 import axios from "axios";
-import { computed, nextTick, reactive, ref } from "vue";
+import { computed, nextTick, reactive, ref, shallowRef } from "vue";
 import ClusteredDateCalendar from "./ClusteredDateCalendar.vue";
 
 import PriceAmount from "./PriceAmount.vue";
@@ -247,9 +256,12 @@ const props = defineProps({
 const emit = defineEmits(["sent-change"]);
 
 const REQUEST_TIMEOUT_MS = 15000;
+const withdrawnNote = "Vybraná položka cenníka už nie je dostupná. Žiadosť môžete odoslať bez nej.";
+const withdrawnServiceNote = "Vybraná služba už nie je dostupná. Vyberte, prosím, inú službu a deň.";
 const genericError = "Žiadosť sa nepodarilo odoslať. Údaje zostali vo formulári, skúste to o chvíľu znova.";
 
-const catalog = props.pageData.catalog;
+// The modal window replaces the list when it loads the current catalog again.
+const services = shallowRef(props.pageData.catalog.services);
 const config = props.pageData.inquiry;
 
 // Cenník items per service (amounts from the server). The server may later report a new amount
@@ -267,6 +279,10 @@ const errors = ref({});
 // { kind: "fields" | "error" | "price" | "withdrawn", text, note? }; field links come from the current errors.
 const alert = ref(null);
 const priceChange = ref(null);
+// A choice that disappeared from the current catalog or Cenník; shown next to any other message.
+const withdrawnNotice = ref(null);
+// A request that may have been saved. Stays until the server tells its outcome or the visitor starts over.
+const unknownNotice = ref(null);
 const alertEl = ref(null);
 const doneHeading = ref(null);
 const submitButton = ref(null);
@@ -334,6 +350,7 @@ function clearError(field) {
 // A new choice replaces messages about the previous one (its new amount, or its withdrawn item).
 function dropPriceQuestion() {
   priceChange.value = null;
+  withdrawnNotice.value = null;
   if (["price", "withdrawn"].includes(alert.value?.kind)) {
     alert.value = null;
   }
@@ -378,16 +395,104 @@ function onPriceChange() {
   dropPriceQuestion();
 }
 
+function noteWithdrawnItem() {
+  dropPriceQuestion();
+  clearError("price");
+  withdrawnNotice.value = withdrawnNote;
+}
+
+// The date belongs to the service, so it goes too. Contact fields and the attempt key stay.
+function noteWithdrawnService() {
+  form.serviceId = "";
+  form.priceId = "";
+  form.date = "";
+  dropPriceQuestion();
+  clearError("service");
+  clearError("price");
+  clearError("date");
+  withdrawnNotice.value = withdrawnServiceNote;
+}
+
+// The current catalog and price list, loaded again by the modal window. Typed values and a pending price question
+// on a still offered item stay; a new amount or label of the chosen item asks a question of its own.
+// Returns true when the visitor's choice had to be removed.
+function updatePrices(freshPrices, freshServices) {
+  if (sending.value) {
+    return false;
+  }
+  // What the visitor has seen, copied before the price list is replaced.
+  const previous = selectedPrice.value && { ...selectedPrice.value };
+  services.value = freshServices;
+  const fresh = Object.fromEntries(freshPrices.map((entry) => [entry.serviceId, entry.items]));
+  for (const serviceId of Object.keys(pricesByService)) {
+    if (!(serviceId in fresh)) {
+      delete pricesByService[serviceId];
+    }
+  }
+  Object.assign(pricesByService, fresh);
+
+  if (form.serviceId && !freshServices.some((service) => service.id === form.serviceId)) {
+    noteWithdrawnService();
+    return true;
+  }
+  const item = selectedPrice.value;
+  if (form.priceId && !item) {
+    form.priceId = "";
+    noteWithdrawnItem();
+    return true;
+  }
+  if (priceChange.value) {
+    // The question must name the amount that its button would send.
+    Object.assign(priceChange.value, {
+      label: item.label,
+      to: fromPrice(item.priceFormatted),
+      labelChanged: item.label !== priceChange.value.fromLabel,
+    });
+    // Back to what the visitor has seen: there is nothing left to confirm.
+    if (item.label === priceChange.value.fromLabel && item.priceCents === priceChange.value.fromCents) {
+      priceChange.value = null;
+      if (alert.value?.kind === "price") {
+        alert.value = null;
+      }
+    }
+  } else if (previous && (item.priceCents !== previous.priceCents || item.label !== previous.label)) {
+    priceChange.value = {
+      fromLabel: previous.label,
+      fromCents: previous.priceCents,
+      label: item.label,
+      from: fromPrice(previous.priceFormatted),
+      to: fromPrice(item.priceFormatted),
+      labelChanged: item.label !== previous.label,
+    };
+  }
+  return false;
+}
+
 // A promotion picked next to the form: the same as choosing both in the lists, so everything already typed stays.
+// The modal window passes undefined for a link without an item and null for an item that is no longer offered.
 async function choose(serviceId, priceId) {
   if (sent.value) {
     await startOver();
   }
   // A request on its way must match its confirmation: then the form is only shown.
   if (!sending.value) {
-    form.serviceId = serviceId;
-    form.priceId = priceId;
-    onServiceChange();
+    // The modal window passes an empty service for a link to a service that is no longer offered.
+    if (!serviceId) {
+      noteWithdrawnService();
+      await focusAlert();
+      return;
+    }
+    const keptId = form.serviceId === serviceId ? form.priceId : "";
+    const nextId = priceId === undefined ? keptId : priceId ?? "";
+    // The same choice again keeps its messages, including a question about a new amount.
+    if (form.serviceId !== serviceId || form.priceId !== nextId) {
+      form.priceId = nextId;
+      form.serviceId = serviceId;
+      onServiceChange();
+    }
+    if (priceId === null) {
+      noteWithdrawnItem();
+    }
     await nextTick();
   }
   const field = document.getElementById(fieldId("price")) ?? submitButton.value;
@@ -395,7 +500,7 @@ async function choose(serviceId, priceId) {
   field?.focus({ preventScroll: true });
 }
 
-defineExpose({ choose });
+defineExpose({ choose, updatePrices, focusAlert, sending });
 
 function focusField(field) {
   document.getElementById(fieldId(field))?.focus();
@@ -516,6 +621,7 @@ async function send(refreshSessionOn419 = true) {
   }
   sending.value = true;
   alert.value = null;
+  withdrawnNotice.value = null;
   errors.value = {};
 
   try {
@@ -531,6 +637,7 @@ async function send(refreshSessionOn419 = true) {
     }
     finishAttempt();
     unresolvedDate.value = null;
+    unknownNotice.value = null;
     emit("sent-change", true);
     sent.value = { ...data.inquiry, phone: normalizedPhone(body.phone) };
     sending.value = false;
@@ -581,6 +688,15 @@ function showError(error, body) {
     unresolvedDate.value = null;
   }
 
+  // These come after the server has looked the key up. Other answers (including a format error in the
+  // contact fields) say nothing about an earlier request with an unknown outcome.
+  if (
+    (status === 409 && ["idempotency_conflict", "price_changed"].includes(data.code)) ||
+    (status === 422 && ["service_id", "price_id", "preferred_date"].some((field) => data.errors?.[field]))
+  ) {
+    unknownNotice.value = null;
+  }
+
   if (status === 422 && data.errors) {
     applyFieldErrors(data.errors, body);
     return;
@@ -604,12 +720,9 @@ function showError(error, body) {
   // Timeout, lost connection or server error: the request may have been saved; the key is kept.
   const cause =
     response || error.unexpectedAnswer ? "Pri odosielaní nastala chyba" : "Spojenie zlyhalo alebo trvalo príliš dlho";
-  alert.value = {
-    kind: "error",
-    text:
-      `${cause}, preto nevieme, či žiadosť prišla. Údaje zostali vo formulári – odošlite ju znova. ` +
-      "Ak sme ju už prijali, druhýkrát sa neuloží.",
-  };
+  unknownNotice.value =
+    `${cause}, preto nevieme, či žiadosť prišla. Údaje zostali vo formulári – odošlite ju znova. ` +
+    "Ak sme ju už prijali, druhýkrát sa neuloží.";
 }
 
 function applyFieldErrors(serverErrors, body) {
@@ -640,7 +753,7 @@ function applyFieldErrors(serverErrors, body) {
     if (!remaining.length) {
       // Nothing left to pick: the visitor can simply send the request without an item.
       delete fieldErrors.price;
-      note = "Vybraná položka cenníka už nie je dostupná. Žiadosť môžete odoslať bez nej.";
+      note = withdrawnNote;
       if (!general && !Object.keys(fieldErrors).length) {
         alert.value = { kind: "withdrawn", text: note };
         return;
@@ -670,6 +783,7 @@ function applyNewPrice(price, message, body) {
   }
   priceChange.value = {
     fromLabel: item.label,
+    fromCents: item.priceCents,
     label: price.label,
     from: fromPrice(item.priceFormatted),
     to: fromPrice(price.priceFormatted),
@@ -693,6 +807,8 @@ async function startOver() {
   alert.value = null;
   errors.value = {};
   priceChange.value = null;
+  withdrawnNotice.value = null;
+  unknownNotice.value = null;
   await nextTick();
   focusField("service");
 }

@@ -15,6 +15,7 @@ Route::get('/sluzby/{slug}', [SiteController::class, 'service'])
     ->name('site.service');
 Route::get('/cennik', [SiteController::class, 'pricing'])->name('site.pricing');
 Route::get('/objednavka', [SiteController::class, 'inquiry'])->name('site.inquiry');
+Route::get('/objednavka/formular', [SiteController::class, 'inquiryForm'])->name('site.inquiry.form');
 Route::get('/objednavka/dostupnost', [SiteInquiryController::class, 'availability'])->middleware('throttle:60,1')->name('site.inquiry.availability');
 Route::post('/objednavka', [SiteInquiryController::class, 'store'])
     ->middleware('throttle:site-inquiry')

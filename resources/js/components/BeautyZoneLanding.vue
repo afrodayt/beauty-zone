@@ -81,7 +81,7 @@
       </section>
     </main>
 
-    <SiteFooter current="home" />
+    <SiteFooter current="home" :order-link="homeOrderHref" />
   </div>
 </template>
 

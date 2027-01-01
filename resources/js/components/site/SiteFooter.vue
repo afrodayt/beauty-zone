@@ -15,7 +15,7 @@
           Nechajte nám kontakt a ozveme sa vám. Termín ošetrenia spolu dohodneme telefonicky.
         </p>
         <div class="bz-footer__actions">
-          <a v-if="current !== 'inquiry'" class="bz-btn bz-btn--gold" :href="ctaHref">Objednať sa</a>
+          <a v-if="current !== 'inquiry'" class="bz-btn bz-btn--gold" :href="orderLink">Objednať sa</a>
           <a class="bz-btn bz-btn--line" :href="contact.phoneHref">Zavolať</a>
           <a class="bz-btn bz-btn--line" :href="contact.mapsHref" target="_blank" rel="noopener noreferrer">
             Navigovať
@@ -37,5 +37,7 @@ import { contact, ctaHref, pricingUrl, servicesUrl } from "./pageData.js";
 
 defineProps({
   current: { type: String, default: "" },
+  // The homepage has its own order form: leaving the page would lose what was typed there.
+  orderLink: { type: String, default: ctaHref },
 });
 </script>

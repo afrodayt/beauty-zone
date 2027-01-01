@@ -7,6 +7,7 @@ use App\Models\SiteServiceContent;
 use App\Services\Site\SeoPages;
 use App\Services\Site\ServiceCatalog;
 use Illuminate\Contracts\View\View;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class SiteController extends Controller
@@ -61,6 +62,20 @@ class SiteController extends Controller
      */
     public function inquiry(Request $request, ServiceCatalog $catalog): View
     {
+        return view('site', [
+            'seo' => (new SeoPages($catalog))->head('inquiry'),
+            'pageData' => $this->inquiryPageData($request, $catalog),
+        ]);
+    }
+
+    /** The same data as the order page, for the form in the modal window of the other pages. */
+    public function inquiryForm(Request $request, ServiceCatalog $catalog): JsonResponse
+    {
+        return response()->json($this->inquiryPageData($request, $catalog))->header('Cache-Control', 'no-store');
+    }
+
+    private function inquiryPageData(Request $request, ServiceCatalog $catalog): array
+    {
         $slug = $request->query('sluzba');
         $service = is_string($slug) ? $catalog->findServiceBySlug($slug) : null;
 
@@ -69,14 +84,11 @@ class SiteController extends Controller
             ? $catalog->findVisiblePrice($service['id'], $priceId)
             : null;
 
-        return view('site', [
-            'seo' => (new SeoPages($catalog))->head('inquiry'),
-            'pageData' => [
-                ...$this->pageData($catalog, 'inquiry'),
-                'prices' => $catalog->priceList(),
-                'inquiry' => $this->inquiryData($service['id'] ?? null, $price['id'] ?? null),
-            ],
-        ]);
+        return [
+            ...$this->pageData($catalog, 'inquiry'),
+            'prices' => $catalog->priceList(),
+            'inquiry' => $this->inquiryData($service['id'] ?? null, $price['id'] ?? null),
+        ];
     }
 
     private function inquiryData(?string $serviceId = null, ?string $priceId = null): array

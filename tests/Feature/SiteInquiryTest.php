@@ -63,6 +63,16 @@ class SiteInquiryTest extends TestCase
         $this->assertNull($data['inquiry']['serviceId']);
     }
 
+    public function test_the_modal_form_gets_the_same_data_as_the_form_page(): void
+    {
+        $query = '?sluzba=hifu-lifting&polozka=test-hifu-face';
+        $response = $this->getJson('/objednavka/formular'.$query)->assertOk();
+
+        $this->assertSame($this->pageData($this->get('/objednavka'.$query)), $response->json());
+        $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+        $this->assertStringContainsString('noindex', $response->headers->get('X-Robots-Tag'));
+    }
+
     public function test_the_form_offers_only_visible_price_items(): void
     {
         $prices = array_column($this->pageData($this->get('/objednavka'))['prices'], 'items', 'serviceId');

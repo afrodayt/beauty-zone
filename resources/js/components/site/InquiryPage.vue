@@ -1,5 +1,5 @@
 <template>
-  <SiteLayout :catalog="pageData.catalog" :current="sent ? '' : 'inquiry'">
+  <SiteLayout :catalog="pageData.catalog" :current="sent ? '' : 'inquiry'" :inquiry-modal="false">
     <div class="bz-shell bz-page__inner">
       <SiteBreadcrumbs :items="breadcrumbs" />
       <header class="bz-page__head">

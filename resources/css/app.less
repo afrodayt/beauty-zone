@@ -1564,10 +1564,6 @@ html.bz-scroll-lock {
   }
 }
 
-.bz-home-inquiry {
-  scroll-margin-top: 85px;
-}
-
 .bz-home-inquiry__lead {
   margin-bottom: 24px;
 }
@@ -2111,6 +2107,68 @@ select.bz-input {
   .bz-inquiry-done {
     padding: 20px 16px;
   }
+}
+
+/* --- Order form in a modal window (InquiryModal.vue) --- */
+
+.bz-modal {
+  width: ~"min(1088px, 100vw - 24px)";
+  max-width: none;
+  max-height: ~"calc(100dvh - 24px)";
+  padding: 0;
+  border: 1px solid rgba(245, 240, 234, 0.18);
+  border-radius: 12px;
+  background: var(--bz-dark);
+  color: var(--bz-on-dark);
+  overscroll-behavior: contain;
+
+  &::backdrop {
+    background: rgba(0, 0, 0, 0.7);
+  }
+}
+
+html:has(.bz-modal[open]) {
+  overflow: hidden;
+}
+
+.bz-modal__head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px clamp(16px, 3vw, 24px);
+  border-bottom: 1px solid rgba(245, 240, 234, 0.14);
+  background: var(--bz-dark);
+}
+
+.bz-modal__title {
+  margin: 0;
+  color: #fff;
+  font-family: var(--bz-serif);
+  font-size: 1.4rem;
+}
+
+.bz-modal__close {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--bz-cta);
+  font-size: 1.8rem;
+  cursor: pointer;
+
+  &[aria-disabled="true"] {
+    opacity: 0.45;
+    cursor: progress;
+  }
+}
+
+.bz-modal__body {
+  padding: clamp(16px, 3vw, 24px);
 }
 
 /* --- Footer: Kontakt (shared by the homepage and SiteLayout) --- */
