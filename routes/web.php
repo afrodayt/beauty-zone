@@ -39,7 +39,10 @@ Route::withoutMiddleware('web')->group(function (): void {
 });
 
 Route::get('/admin/login', [AuthController::class, 'create'])->name('login');
-Route::post('/admin/login', [AuthController::class, 'store'])->name('login.store');
+// Every attempt from one address; the limits per account are in AuthController.
+Route::post('/admin/login', [AuthController::class, 'store'])
+    ->middleware('throttle:login-ip')
+    ->name('login.store');
 Route::post('/admin/logout', [AuthController::class, 'destroy'])->middleware('auth')->name('logout');
 
 Route::view('/admin/{any?}', 'admin')

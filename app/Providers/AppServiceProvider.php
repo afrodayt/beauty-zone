@@ -56,6 +56,9 @@ class AppServiceProvider extends ServiceProvider
         // Public order form: enough for retries and corrections, not for flooding.
         RateLimiter::for('site-inquiry', static fn (Request $request): Limit => Limit::perMinute(10)->by((string) $request->ip()));
 
+        // Admin login, by address only: a signed-in session does not get a counter of its own.
+        RateLimiter::for('login-ip', static fn (Request $request): Limit => Limit::perMinute(30)->by((string) $request->ip()));
+
         // Account management changes trust boundaries and exposes login identifiers. Admins only.
         Gate::define('manage-user-accounts', static fn (User $user): bool => $user->role === UserRole::ADMIN);
         Gate::define('manage-client-archive', static fn (User $user): bool => $user->role === UserRole::ADMIN);

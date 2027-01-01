@@ -14,6 +14,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Hash;
 
 class UserController extends Controller
 {
@@ -36,14 +37,18 @@ class UserController extends Controller
             ->when($role !== '', static fn ($query): mixed => $query->where('role', $role))
             ->when($request->has('bookable') && $request->input('bookable') !== '', static fn ($query): mixed => $query->where('is_bookable', $request->boolean('bookable')))
             ->orderBy('name')
-            ->paginate((int) $request->integer('per_page', 20));
+            ->paginate(max(1, min(100, (int) $request->integer('per_page', 20))));
 
         return UserResource::collection($users);
     }
 
     public function store(UserStoreRequest $request): UserResource
     {
-        $user = User::query()->create($request->validated());
+        $data = $request->validated();
+        // Hashed here because the model cast stores a value that already looks like a hash as it is.
+        $data['password'] = Hash::make($data['password']);
+
+        $user = User::query()->create($data);
 
         return new UserResource($user);
     }

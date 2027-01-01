@@ -19,6 +19,17 @@ The command asks for a name, e-mail and password (at least 12 characters, at mos
 
 `php artisan db:seed` writes nothing. Demo data is opt-in (`php artisan db:seed --class=AdminDemoSeeder`), needs an existing administrator, and works only in the `local` or `testing` environment on a disposable SQLite database (in memory, or `storage/framework/testing/disposable-<name>.sqlite`).
 
+## Deployment: trusted proxies and login limits
+
+**Set `TRUSTED_PROXIES` before deploying behind a proxy or load balancer.** No proxy is trusted by default, so `X-Forwarded-*` headers are ignored. Behind a TLS-terminating proxy that means Laravel sees plain HTTP (wrong `http://` links and redirects) and takes the proxy address for every visitor, so all visitors share the per-IP limits.
+
+- `TRUSTED_PROXIES=10.0.0.0/8,192.0.2.10`: comma-separated IPs or CIDR ranges of your proxies. Prefer this.
+- `TRUSTED_PROXIES=*`: trusts whoever connects. Use it only after verifying that the application cannot be reached except through the proxy (e.g. the platform ingress, as on Railway), and that the proxy sets or appends `X-Forwarded-For` and overwrites the other `X-Forwarded-*` headers. Otherwise clients can spoof their address and HTTPS.
+
+The value is read through `config/trustedproxy.php`, so rebuild the config cache (`php artisan config:cache`) after changing it. After deploying, check that generated links use `https://`. With a chain of several proxies, list all of them, or the address of an inner one is taken for the client.
+
+The admin login allows 30 attempts per minute per IP, 5 per e-mail and IP, and 10 per e-mail from all addresses together; above that it answers `429` with `Retry-After`. The counters live in the application cache, which must be persistent and shared by all instances (not `array`). The account-wide limit also means that someone who keeps guessing from several addresses can delay the owner's login.
+
 ## About Laravel
 
 Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:

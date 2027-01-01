@@ -16,9 +16,7 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        // Railway terminates TLS on proxy level, so Laravel must trust forwarded HTTPS headers.
-        $middleware->trustProxies(at: '*');
-
+        // Forwarded headers are trusted only from the proxies listed in config/trustedproxy.php.
         // Outermost, so that error pages and redirects get the header too.
         $middleware->prepend(SetRobotsHeader::class);
     })

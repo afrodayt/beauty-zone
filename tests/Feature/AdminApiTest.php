@@ -136,7 +136,7 @@ class AdminApiTest extends TestCase
             'name' => 'Master User',
             'email' => 'master@example.com',
             'role' => UserRole::MASTER->value,
-            'password' => 'secret123',
+            'password' => 'SyntheticPassword123',
         ]);
 
         $response->assertCreated()

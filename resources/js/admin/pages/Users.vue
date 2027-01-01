@@ -181,6 +181,9 @@
                 autocomplete="new-password"
                 class="form-control"
                 required />
+              <div class="form-text">
+                Не менее 12 символов и не более 72 байт (латиницей — 72 символа, кириллицей — 36), не только пробелы.
+              </div>
             </div>
             <div class="col-12">
               <button class="btn btn-success" type="submit" :disabled="loading">
