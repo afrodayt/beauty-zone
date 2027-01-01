@@ -69,7 +69,7 @@ class FinanceService
                 ->where('visit_status', VisitStatus::ARRIVED->value)
                 ->where('starts_at', '>=', $period->startUtc())->where('starts_at', '<', $period->endUtc())
                 ->groupBy('service_id')
-                ->with('service:id,name,color'),
+                ->with(['service' => static fn ($query) => $query->withTrashed()->select(['id', 'name', 'color'])]),
             $masterId,
             $serviceId,
             $deviceId

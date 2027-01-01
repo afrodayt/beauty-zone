@@ -266,12 +266,24 @@ async function loadMeta() {
   meta.devices = payload.devices || [];
 }
 
+let metaRequest = null;
+
+function ensureMeta() {
+  metaRequest ??= loadMeta().catch((exception) => {
+    metaRequest = null;
+    throw exception;
+  });
+
+  return metaRequest;
+}
+
 async function loadStats() {
   const request = ++requestNumber;
   loaded.value = false;
   Object.assign(reports, { services: [], masters: [], clients: [], daily_finance: [] });
   try {
     const submitted = { ...filters };
+    await ensureMeta();
     const payload = await api.get("/stats", submitted);
     if (request !== requestNumber) {
       return;
@@ -286,8 +298,5 @@ async function loadStats() {
   }
 }
 
-onMounted(async () => {
-  await loadMeta();
-  await loadStats();
-});
+onMounted(loadStats);
 </script>

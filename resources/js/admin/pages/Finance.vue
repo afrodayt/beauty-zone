@@ -311,6 +311,17 @@ async function loadMeta() {
   meta.enums = payload.enums || meta.enums;
 }
 
+let metaRequest = null;
+
+function ensureMeta() {
+  metaRequest ??= loadMeta().catch((exception) => {
+    metaRequest = null;
+    throw exception;
+  });
+
+  return metaRequest;
+}
+
 function listOf(value) {
   return Array.isArray(value) ? value : value?.data || [];
 }
@@ -324,6 +335,7 @@ async function loadFinance() {
   paymentTotal.value = 0;
   expenseTotal.value = 0;
   try {
+    await ensureMeta();
     const payload = await api.get("/finance", period);
     if (request !== requestNumber) {
       return;
@@ -399,7 +411,6 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", beforeUnload));
 
 onMounted(async () => {
   window.addEventListener("beforeunload", beforeUnload);
-  await loadMeta();
   await loadFinance();
 });
 </script>
