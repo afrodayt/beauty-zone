@@ -481,17 +481,20 @@ class AdminPackageTest extends TestCase
         $ordinary = Payment::query()->create(['client_id' => $this->client->id, 'amount' => 30, 'payment_method' => 'CASH', 'paid_at' => now()])->id;
         $this->visit(ClientPackage::query()->sole()->id)->assertOk();
         $period = 'from=2027-01-10&to=2027-01-12';
-        $lists = ["clients/{$this->client->id}" => 'payments', "payments?client_id={$this->client->id}" => 'data', "finance?{$period}" => 'payments'];
-        foreach ([[UserRole::ADMIN, [$ordinary, $payment], 230], [UserRole::MASTER, [$ordinary], 30]] as [$role, $seen, $sum]) {
-            $this->actingAs(User::factory()->create(['role' => $role]));
-            foreach ($lists as $url => $key) {
-                $this->assertEqualsCanonicalizing($seen, array_column($this->getJson("/api/admin/{$url}")->assertOk()->json($key), 'id'), $url);
-            }
-            $this->getJson("/api/admin/stats?{$period}")->assertOk()->assertJsonPath('reports.clients.0.payments', $sum)
-                ->assertJsonPath('summary.revenue', 230);
+        $card = "clients/{$this->client->id}";
+        $lists = [$card => 'payments', "payments?client_id={$this->client->id}" => 'data', "finance?{$period}" => 'payments'];
+        foreach ($lists as $url => $key) {
+            $this->assertEqualsCanonicalizing([$ordinary, $payment], array_column($this->getJson("/api/admin/{$url}")->assertOk()->json($key), 'id'), $url);
         }
-        $this->getJson("/api/admin/payments/{$payment}")->assertForbidden();
-        $this->getJson("/api/admin/payments/{$ordinary}")->assertOk();
+        $this->getJson("/api/admin/stats?{$period}")->assertOk()->assertJsonPath('reports.clients.0.payments', 230)
+            ->assertJsonPath('summary.revenue', 230);
+
+        // A master keeps only the client card: no journal, no salon reports.
+        $this->actingAs(User::factory()->create(['role' => UserRole::MASTER]));
+        $this->assertSame([$ordinary], array_column($this->getJson("/api/admin/{$card}")->assertOk()->json('payments'), 'id'));
+        foreach (["payments?client_id={$this->client->id}", "finance?{$period}", "stats?{$period}", "payments/{$payment}", "payments/{$ordinary}"] as $url) {
+            $this->getJson("/api/admin/{$url}")->assertForbidden();
+        }
     }
 
     public function test_an_old_visit_still_names_its_deleted_package(): void

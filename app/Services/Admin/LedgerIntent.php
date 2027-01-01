@@ -55,7 +55,7 @@ final class LedgerIntent
 
     private static function replay(Model $entry, string $hash): Model
     {
-        abort_if($entry->request_hash !== $hash || $entry->trashed(), 409, 'Эта операция уже использована или отменена. Проверьте журнал.');
+        abort_if($entry->request_hash !== $hash || $entry->trashed(), 409, 'Эта операция уже использована или отменена. Уточните её результат перед новой записью.');
 
         return $entry;
     }

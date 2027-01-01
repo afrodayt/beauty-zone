@@ -1,6 +1,6 @@
 <template>
   <div class="row g-4">
-    <div class="col-12">
+    <div v-if="isAdmin" class="col-12">
       <div class="card shadow-sm">
         <div class="card-body">
           <div class="row g-2 align-items-end">
@@ -26,12 +26,12 @@
     <div v-if="loaded && appliedPeriod" class="col-12 small fw-semibold">
       Период данных: {{ appliedPeriod.from }} — {{ appliedPeriod.to }}
     </div>
-    <div class="col-12 small text-secondary">
+    <div v-if="isAdmin" class="col-12 small text-secondary">
       Показатели по всему салону, по фактически внесённым оплатам и расходам. Это не расчёт прибыли или долей. Оплата
       пакета входит один раз, когда получена; визиты по пакету новых поступлений не создают. Старые записи с методом
       «Пакет» остаются в суммах как были.
     </div>
-    <div class="col-md-3" v-for="card in cards" :key="card.label">
+    <div class="col-md-3" v-for="card in isAdmin ? cards : []" :key="card.label">
       <div class="card shadow-sm h-100">
         <div class="card-body">
           <p class="text-secondary mb-1">{{ card.label }}</p>
@@ -44,9 +44,15 @@
       <div class="card shadow-sm mb-4">
         <div class="card-header fw-semibold">Добавить платеж</div>
         <div class="card-body">
-          <p class="small text-secondary">
+          <p v-if="isAdmin" class="small text-secondary">
             Оплату пакета принимайте в разделе «Пакеты», чтобы она не попала в баланс клиента как аванс.
           </p>
+          <div v-if="metaFailed" class="alert alert-warning small">
+            Не удалось загрузить список клиентов.
+            <button class="btn btn-sm btn-outline-secondary ms-2" type="button" @click="loadPaymentForm">
+              Обновить
+            </button>
+          </div>
           <form class="row g-2" @submit.prevent="createPayment">
             <fieldset class="row g-2 m-0 p-0" :disabled="paymentIntent.saving || paymentIntent.unknown">
               <div class="col-12">
@@ -92,6 +98,14 @@
               <p v-if="paymentIntent.unknown" class="small text-warning mt-2">
                 Сохранение не подтверждено. Повтор безопасен и не добавит дубликат.
               </p>
+              <!-- A new tab keeps the unconfirmed payment here while the master checks the card. -->
+              <RouterLink
+                v-if="!isAdmin && paymentIntent.unknown"
+                class="btn btn-sm btn-link"
+                :to="`/clients/${paymentIntent.pending.client_id}`"
+                target="_blank">
+                Проверить в карточке клиента
+              </RouterLink>
               <button
                 v-if="paymentIntent.unknown"
                 class="btn btn-sm btn-outline-secondary"
@@ -104,7 +118,7 @@
         </div>
       </div>
 
-      <div class="card shadow-sm">
+      <div v-if="isAdmin" class="card shadow-sm">
         <div class="card-header fw-semibold">Добавить расход</div>
         <div class="card-body">
           <form class="row g-2" @submit.prevent="createExpense">
@@ -156,7 +170,7 @@
       </div>
     </div>
 
-    <div class="col-lg-7">
+    <div v-if="isAdmin" class="col-lg-7">
       <div class="card shadow-sm mb-4">
         <div class="card-header fw-semibold">Платежи — показано {{ payments.length }} из {{ paymentTotal }}</div>
         <div class="table-responsive">
@@ -182,11 +196,6 @@
                       .filter(Boolean)
                       .join(" · ") || "-"
                   }}
-                </td>
-              </tr>
-              <tr v-if="!isAdmin">
-                <td colspan="5" class="text-secondary">
-                  Оплаты пакетов входят в итоги, но в списке их видит только администратор.
                 </td>
               </tr>
               <tr v-if="!payments.length">
@@ -290,6 +299,7 @@ const expenseForm = reactive({
 });
 
 const isAdmin = window.__ADMIN_USER__?.role === "ADMIN";
+const checkPlace = isAdmin ? "журнал" : "карточку клиента";
 
 // "Package" is not money received; the server refuses it for new payments.
 const moneyMethods = computed(() => meta.enums.payment_methods.filter((method) => method !== "PACKAGE"));
@@ -326,7 +336,22 @@ function listOf(value) {
   return Array.isArray(value) ? value : value?.data || [];
 }
 
+const metaFailed = ref(false);
+
+// A master has no reports to load, only the client list for the payment form.
+async function loadPaymentForm() {
+  metaFailed.value = false;
+  try {
+    await ensureMeta();
+  } catch {
+    metaFailed.value = true;
+  }
+}
+
 async function loadFinance() {
+  if (!isAdmin) {
+    return;
+  }
   const request = ++requestNumber;
   const period = { ...filters };
   loaded.value = false;
@@ -381,7 +406,7 @@ function acknowledgeIntent(state) {
   if (
     state.saving ||
     !window.confirm(
-      "Проверьте журнал и убедитесь, что исход операции известен. Закрыть это предупреждение без новой записи?"
+      `Проверьте ${checkPlace} и убедитесь, что исход операции известен. Закрыть это предупреждение без новой записи?`
     )
   ) {
     return;
@@ -399,7 +424,9 @@ const unresolved = () => paymentIntent.saving || paymentIntent.unknown || expens
 onBeforeRouteLeave(
   () =>
     !unresolved() ||
-    window.confirm("Сохранение ещё не подтверждено. Сначала проверьте журнал или повторите ту же операцию. Уйти?")
+    window.confirm(
+      `Сохранение ещё не подтверждено. Сначала проверьте ${checkPlace} или повторите ту же операцию. Уйти?`
+    )
 );
 function beforeUnload(event) {
   if (unresolved()) {
@@ -411,6 +438,6 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", beforeUnload));
 
 onMounted(async () => {
   window.addEventListener("beforeunload", beforeUnload);
-  await loadFinance();
+  await (isAdmin ? loadFinance() : loadPaymentForm());
 });
 </script>

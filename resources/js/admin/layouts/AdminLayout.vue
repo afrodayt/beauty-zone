@@ -85,8 +85,8 @@ const navItems = [
   { to: "/calendar", label: "Календарь", icon: "bi-calendar3" },
   { to: "/visits/new", label: "Визит", icon: "bi-journal-plus" },
   { to: "/devices", label: "Оборудование", icon: "bi-cpu" },
-  { to: "/stats", label: "Отчеты", icon: "bi-bar-chart" },
-  { to: "/finance", label: "Финансы", icon: "bi-cash-stack" },
+  ...(isAdmin ? [{ to: "/stats", label: "Отчеты", icon: "bi-bar-chart" }] : []),
+  { to: "/finance", label: isAdmin ? "Финансы" : "Приём оплаты", icon: "bi-cash-stack" },
 ];
 
 const userDisplayName = computed(() => {

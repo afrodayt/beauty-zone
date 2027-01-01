@@ -88,8 +88,19 @@ export function createRouter() {
             meta: { breadcrumb: "Резервы" },
             beforeEnter: () => (window.__ADMIN_USER__?.role === "ADMIN" ? true : { name: "clients" }),
           },
-          { path: "/stats", name: "stats", component: Stats, meta: { breadcrumb: "Отчеты" } },
-          { path: "/finance", name: "finance", component: Finance, meta: { breadcrumb: "Финансы" } },
+          {
+            path: "/stats",
+            name: "stats",
+            component: Stats,
+            meta: { breadcrumb: "Отчеты" },
+            beforeEnter: () => (window.__ADMIN_USER__?.role === "ADMIN" ? true : { name: "clients" }),
+          },
+          {
+            path: "/finance",
+            name: "finance",
+            component: Finance,
+            meta: { breadcrumb: window.__ADMIN_USER__?.role === "ADMIN" ? "Финансы" : "Приём оплаты" },
+          },
         ],
       },
       {

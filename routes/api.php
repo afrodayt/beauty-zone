@@ -36,8 +36,8 @@ Route::prefix('admin')->middleware(['web', 'auth'])->name('admin.')->group(funct
     Route::get('calendar', [CalendarController::class, 'index'])->name('calendar.index');
     Route::post('calendar/quick-visit', [CalendarController::class, 'quickStore'])->name('calendar.quick-visit');
 
-    Route::get('stats', [StatsController::class, 'index'])->name('stats.index');
-    Route::get('finance', [FinanceController::class, 'index'])->name('finance.index');
+    Route::get('stats', [StatsController::class, 'index'])->middleware('can:manage-finance')->name('stats.index');
+    Route::get('finance', [FinanceController::class, 'index'])->middleware('can:manage-finance')->name('finance.index');
 
     Route::get('clients/phone-matches', [ClientController::class, 'phoneMatches'])->name('clients.phone-matches');
     Route::apiResource('clients', ClientController::class)->withTrashed(['show']);
@@ -56,8 +56,10 @@ Route::prefix('admin')->middleware(['web', 'auth'])->name('admin.')->group(funct
     Route::apiResource('client-packages', ClientPackageController::class)
         ->parameters(['client-packages' => 'clientPackage'])
         ->middlewareFor(['store', 'show', 'update', 'destroy'], 'can:manage-packages');
-    Route::apiResource('payments', PaymentController::class);
-    Route::apiResource('expenses', ExpenseController::class);
+    // Taking a payment is open to a master; package payments are still checked in the controller.
+    Route::apiResource('payments', PaymentController::class)
+        ->middlewareFor(['index', 'show', 'update', 'destroy'], 'can:manage-finance');
+    Route::apiResource('expenses', ExpenseController::class)->middleware('can:manage-finance');
     // Never let a MASTER enumerate accounts or create a privileged account.
     Route::apiResource('users', UserController::class)
         ->only(['index', 'store'])

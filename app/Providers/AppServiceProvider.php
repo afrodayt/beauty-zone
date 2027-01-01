@@ -63,6 +63,9 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('manage-packages', static fn (User $user): bool => $user->role === UserRole::ADMIN);
         Gate::define('manage-client-acquisition', static fn (User $user): bool => $user->role === UserRole::ADMIN);
 
+        // Salon-wide reports, expenses (with salaries) and the payment journal. A master only records a payment.
+        Gate::define('manage-finance', static fn (User $user): bool => $user->role === UserRole::ADMIN);
+
         // Site inquiries hold client personal data: admins only, checked on the server.
         Gate::define('view-site-inquiries', static fn (User $user): bool => $user->role === UserRole::ADMIN);
 
