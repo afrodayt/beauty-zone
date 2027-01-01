@@ -20,19 +20,26 @@ use App\Models\User;
 use App\Models\Visit;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Seeder;
-use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\DB;
+use RuntimeException;
 
 class AdminDemoSeeder extends Seeder
 {
     /**
-     * Seed demo data for admin area.
+     * Seed demo data for admin area. Never part of DatabaseSeeder:
+     * php artisan db:seed --class=AdminDemoSeeder
+     *
+     * Only for a disposable database (see CalendarResourcesDemoSeeder::ensureDisposable) that already
+     * has an administrator. It neither creates nor changes accounts.
      */
     public function run(): void
     {
-        $admin = User::query()->firstOrCreate(
-            ['email' => 'admin@gmail.com'],
-            ['name' => 'Admin', 'password' => Hash::make('admin@gmail.com'), 'role' => UserRole::ADMIN->value]
-        );
+        CalendarResourcesDemoSeeder::ensureDisposable(DB::connection(), 'AdminDemoSeeder');
+
+        $admin = User::query()->where('role', UserRole::ADMIN->value)->orderBy('id')->first()
+            ?? throw new RuntimeException(
+                'AdminDemoSeeder needs an existing administrator: run `php artisan beauty:admin` first. Nothing was changed.'
+            );
 
         $services = collect([
             ['name' => 'Laser Epilation', 'code' => 'laser-epilation', 'color' => '#0d6efd', 'duration_minutes' => 60, 'base_price' => 95],

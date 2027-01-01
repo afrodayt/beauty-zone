@@ -72,10 +72,10 @@ class CalendarResourcesDemoSeeder extends Seeder
     /**
      * Asks SQLite itself which files are open, so neither a config name nor a symlink can disguise another one.
      */
-    public static function ensureDisposable(Connection $connection): void
+    public static function ensureDisposable(Connection $connection, string $seeder = 'CalendarResourcesDemoSeeder'): void
     {
         $refuse = static fn (string $what): never => throw new RuntimeException(
-            "CalendarResourcesDemoSeeder writes only to a disposable SQLite database, not to {$what}. Nothing was changed."
+            "{$seeder} writes only to a disposable SQLite database, not to {$what}. Nothing was changed."
         );
 
         if (! app()->environment(['local', 'testing'])) {

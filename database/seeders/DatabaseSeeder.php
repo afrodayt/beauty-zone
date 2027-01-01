@@ -2,27 +2,14 @@
 
 namespace Database\Seeders;
 
-use App\Enums\UserRole;
-use App\Models\User;
 // use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 
 class DatabaseSeeder extends Seeder
 {
     /**
-     * Seed the application's database.
+     * Writes nothing on purpose: `db:seed` and `migrate --seed` must be safe on any database.
+     * The first administrator is created with `php artisan beauty:admin`; demo seeders are run by name.
      */
-    public function run(): void
-    {
-        User::query()->firstOrCreate(
-            ['email' => 'admin@gmail.com'],
-            [
-                'name' => 'Admin',
-                'password' => bcrypt('admin@gmail.com'),
-                'role' => UserRole::ADMIN->value,
-            ]
-        );
-
-        $this->call(AdminDemoSeeder::class);
-    }
+    public function run(): void {}
 }

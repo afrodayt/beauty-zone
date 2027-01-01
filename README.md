@@ -7,6 +7,18 @@
 <a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
 </p>
 
+## First-run setup
+
+There is no default account. After configuring the application and running the migrations, create the first administrator in an interactive terminal:
+
+```bash
+php artisan beauty:admin
+```
+
+The command asks for a name, e-mail and password (at least 12 characters, at most 72 bytes, not only spaces; input is hidden). The e-mail must be ASCII, and an address that differs from an existing one only in letter case counts as taken. It refuses to run noninteractively or when an administrator already exists, and never changes existing accounts. Concurrent runs are serialized through the `cache_locks` table of the application database, so the migrations must be applied. Accounts created earlier by the old seeders are left as they are: if one still has a default password, change it.
+
+`php artisan db:seed` writes nothing. Demo data is opt-in (`php artisan db:seed --class=AdminDemoSeeder`), needs an existing administrator, and works only in the `local` or `testing` environment on a disposable SQLite database (in memory, or `storage/framework/testing/disposable-<name>.sqlite`).
+
 ## About Laravel
 
 Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
