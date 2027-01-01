@@ -224,6 +224,12 @@ async function load(page = 1) {
       return;
     }
 
+    // The page emptied meanwhile (its last row left the filter): show the last page that exists.
+    const lastPage = payload.meta?.last_page;
+    if (lastPage > 0 && lastPage < page) {
+      return load(lastPage);
+    }
+
     items.value = payload.data || [];
     meta.value = payload.meta || meta.value;
     error.value = "";
