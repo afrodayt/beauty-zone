@@ -46,8 +46,8 @@
           </div>
           <form v-if="!inquiryId || inquiryOpen" class="row g-3" @submit.prevent="submitVisit">
             <div class="col-md-6">
-              <label class="form-label">Клиент</label>
-              <select v-model.number="form.client_id" class="form-select" required>
+              <label class="form-label" for="visit-client">Клиент</label>
+              <select id="visit-client" v-model.number="form.client_id" class="form-select" required>
                 <option value="">Выберите клиента</option>
                 <option
                   v-if="legacyClient"
@@ -85,8 +85,13 @@
               </div>
             </div>
             <div class="col-md-6">
-              <label class="form-label">Услуга</label>
-              <select v-model.number="form.service_id" class="form-select" required @change="applyManualPrice">
+              <label class="form-label" for="visit-service">Услуга</label>
+              <select
+                id="visit-service"
+                v-model.number="form.service_id"
+                class="form-select"
+                required
+                @change="applyManualPrice">
                 <option value="">Выберите услугу</option>
                 <option
                   v-if="savedVisit && !meta.services.some((service) => service.id === savedVisit.service_id)"
@@ -102,8 +107,12 @@
               </div>
             </div>
             <div class="col-md-4">
-              <label class="form-label">Мастер</label>
-              <select v-model.number="form.master_id" class="form-select" :required="Boolean(inquiry)">
+              <label class="form-label" for="visit-master">Мастер</label>
+              <select
+                id="visit-master"
+                v-model.number="form.master_id"
+                class="form-select"
+                :required="Boolean(inquiry)">
                 <option value="">{{ inquiry ? "Выберите мастера" : "Без мастера" }}</option>
                 <option v-if="legacyMaster" :value="legacyMaster.id" :disabled="form.master_id !== legacyMaster.id">
                   {{ legacyMaster.name }} (недоступен для новой записи)
@@ -118,8 +127,8 @@
               <div v-else-if="masterUnavailableHint" class="form-text">{{ masterUnavailableHint }}</div>
             </div>
             <div class="col-md-4">
-              <label class="form-label">Оборудование</label>
-              <select v-model.number="form.device_id" class="form-select" :disabled="deviceLocked">
+              <label class="form-label" for="visit-device">Оборудование</label>
+              <select id="visit-device" v-model.number="form.device_id" class="form-select" :disabled="deviceLocked">
                 <option value="">Без оборудования</option>
                 <option v-for="device in deviceOptions" :key="device.id" :value="device.id">
                   {{ device.name }}
@@ -131,51 +140,71 @@
               </div>
             </div>
             <div class="col-md-4">
-              <label class="form-label">Зона</label>
-              <input v-model="form.zone" type="text" class="form-control" required />
+              <label class="form-label" for="visit-zone">Зона</label>
+              <input id="visit-zone" v-model="form.zone" type="text" class="form-control" required />
             </div>
             <div class="col-md-6">
-              <label class="form-label">Начало (время салона, Братислава)</label>
-              <input v-model="form.starts_at" type="datetime-local" class="form-control" required />
+              <label class="form-label" for="visit-starts-at">Начало (время салона, Братислава)</label>
+              <input
+                id="visit-starts-at"
+                v-model="form.starts_at"
+                type="datetime-local"
+                class="form-control"
+                required />
               <div class="form-text">При записи и переносе проверяются график и исключения назначенного мастера.</div>
             </div>
             <div class="col-md-3">
-              <label class="form-label">Цена, EUR</label>
-              <input v-model.number="form.price" type="number" min="0" step="0.01" class="form-control" required />
+              <label class="form-label" for="visit-price">Цена, EUR</label>
+              <input
+                id="visit-price"
+                v-model.number="form.price"
+                type="number"
+                min="0"
+                step="0.01"
+                class="form-control"
+                required />
               <div v-if="inquiry && draft.price !== null" class="form-text">
                 Перенесена цена, которую клиент подтвердил в заявке, в том числе акционная. Её можно изменить.
+              </div>
+              <div v-else-if="inquiry" class="form-text">
+                В заявке нет цены. Введите её вручную (0 — бесплатный визит).
               </div>
               <div v-if="deducting && !keptOldDeduction" class="form-text">
                 Стоимость услуги для отчётов. С баланса клиента не спишется.
               </div>
             </div>
             <div class="col-md-3">
-              <label class="form-label">Метод оплаты</label>
-              <select v-model="form.payment_method" class="form-select" required :disabled="deducting">
+              <label class="form-label" for="visit-payment">Метод оплаты</label>
+              <select
+                id="visit-payment"
+                v-model="form.payment_method"
+                class="form-select"
+                required
+                :disabled="deducting">
                 <option v-for="method in paymentMethods" :key="method" :value="method">
                   {{ enumLabel(method) }}
                 </option>
               </select>
             </div>
             <div class="col-md-4">
-              <label class="form-label">Статус визита</label>
-              <select v-model="form.visit_status" class="form-select" required>
+              <label class="form-label" for="visit-status">Статус визита</label>
+              <select id="visit-status" v-model="form.visit_status" class="form-select" required>
                 <option v-for="status in visitStatuses" :key="status" :value="status">
                   {{ enumLabel(status) }}
                 </option>
               </select>
             </div>
             <div class="col-md-8">
-              <label class="form-label">Комментарий мастера</label>
-              <input v-model="form.master_comment" type="text" class="form-control" />
+              <label class="form-label" for="visit-comment">Комментарий мастера</label>
+              <input id="visit-comment" v-model="form.master_comment" type="text" class="form-control" />
             </div>
             <div v-if="canDeduct" class="col-12 form-check">
               <input id="deduct" v-model="form.deduct_from_package" class="form-check-input" type="checkbox" />
               <label class="form-check-label" for="deduct">Списать процедуру из пакета</label>
             </div>
             <div class="col-md-6" v-if="deducting">
-              <label class="form-label">Пакет клиента</label>
-              <select v-model.number="form.client_package_id" class="form-select" required>
+              <label class="form-label" for="visit-package">Пакет клиента</label>
+              <select id="visit-package" v-model.number="form.client_package_id" class="form-select" required>
                 <option value="">Выберите пакет</option>
                 <option v-if="chargedPackage" :value="chargedPackage.id">
                   {{ chargedPackage.name }} (уже списан этим визитом)
@@ -574,7 +603,8 @@ async function loadInquiry(isCurrent) {
     Object.assign(form, {
       client_id: payload.draft.client_id || "",
       service_id: payload.draft.service_id || "",
-      price: payload.draft.price ?? 0,
+      // No confirmed price stays blank: zero is a free visit and has to be typed in.
+      price: payload.draft.price ?? "",
       // Not known from the inquiry: chosen by the administrator, no default.
       zone: "",
     });
